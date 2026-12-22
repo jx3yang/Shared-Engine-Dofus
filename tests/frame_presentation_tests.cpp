@@ -76,6 +76,29 @@ void CoveredPreviewsAreStaggeredAcrossEverySlot() {
     for (unsigned count : counts) CHECK(count == 5);
 }
 
+void CoveredPreviewsAvoidHostRefresh() {
+    for (std::size_t backgrounds = 0; backgrounds <= 3; ++backgrounds) {
+        std::array<ViewPresentation, MAX_SECONDARY_SESSIONS> views{};
+        views.fill(ViewPresentation::Covered);
+        views[1] = ViewPresentation::Foreground;
+        for (std::size_t i = 0; i < backgrounds; ++i) views[2 + i] = ViewPresentation::VisibleBackground;
+        std::array<unsigned, MAX_SECONDARY_SESSIONS> counts{};
+        for (std::uint64_t frame = 0; frame < shared_engine::CoveredPreviewFrameInterval; ++frame) {
+            const auto plan = SchedulePresentation(frame, views, false);
+            CHECK(plan.render.count() <= 2);
+            for (std::size_t i = 0; i < views.size(); ++i) {
+                if (views[i] == ViewPresentation::Covered && plan.render.test(i)) {
+                    CHECK(frame != 0);
+                    ++counts[i];
+                }
+            }
+        }
+        for (std::size_t i = 0; i < views.size(); ++i) {
+            if (views[i] == ViewPresentation::Covered) CHECK(counts[i] == 1);
+        }
+    }
+}
+
 void CoveredPreviewsAvoidVisibleBackgroundCollisions() {
     using shared_engine::CoveredPreviewFrameInterval;
 
@@ -157,6 +180,7 @@ int main() {
     VisibleBackgroundUsesOneBudgetPerFrame();
     VisibilitySetsCadenceWithoutChangingDeclaredWindowOrder();
     CoveredPreviewsAreStaggeredAcrossEverySlot();
+    CoveredPreviewsAvoidHostRefresh();
     CoveredPreviewsAvoidVisibleBackgroundCollisions();
     TimeGatedThrottlingCapsHighRefreshRatesAndPreserves60Hz();
     ThrottleUsesTheLastAcceptedFrameAcrossClockWrap();

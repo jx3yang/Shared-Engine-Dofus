@@ -201,13 +201,11 @@ void CompactDeadSkins(int slot) {
     auto& index = pendingSkinIndex[slot];
     std::deque<PendingSkin> liveCount;
     for (const PendingSkin& entryItem : file) {
-        void* destTarget = entryItem.handle ? viewApi.target(entryItem.handle) : nullptr;
-        if (!destTarget) {
-            auto it = index.find(entryItem.keyVal);
-            if (it != index.end() && it->second == entryItem.handle) {
-                index.erase(it);
-            }
-            if (entryItem.handle) viewApi.release(entryItem.handle);
+        auto it = index.find(entryItem.keyVal);
+        const bool current = it != index.end() && it->second == entryItem.handle;
+        if (!current || !viewApi.target(entryItem.handle)) {
+            if (current) index.erase(it);
+            viewApi.release(entryItem.handle);
             continue;
         }
         liveCount.push_back(entryItem);
@@ -287,10 +285,9 @@ std::size_t DrainSessionSkins(int slot, std::uint64_t frameStart, std::uint64_t 
         pendingSkins[slot].pop_front();
         auto& index = pendingSkinIndex[slot];
         auto it = index.find(entryItem.keyVal);
-        if (it != index.end() && it->second == entryItem.handle) {
-            index.erase(it);
-        }
-        void* animated = entryItem.handle ? viewApi.target(entryItem.handle) : nullptr;
+        const bool current = it != index.end() && it->second == entryItem.handle;
+        if (current) index.erase(it);
+        void* animated = current ? viewApi.target(entryItem.handle) : nullptr;
         if (entryItem.handle) viewApi.release(entryItem.handle);
         // Account for every popped entry (including expired weak handles) so budget checks stay bounded.
         ++sessionProcessed;
@@ -428,12 +425,16 @@ void HandleApplyAnimatedSkins(void* animated, const void* original, const void* 
     }
     if (apiSkins.deferralReady) {
         const int slot = SessionFromAnimated(animated);
-        const int currFocus = ForegroundWindowSession();
-        const int effectiveFocus = IsSecondarySession(currFocus) ? currFocus : currentForegroundSession;
-        if (IsSecondarySession(slot)
-            && ShouldDeferSkinApplication(slot, views[slot].hasFrame, currentVisibleMask, effectiveFocus)
-            && EnqueueDeferredSkin(slot, animated)) {
-            return;
+        if (IsSecondarySession(slot)) {
+            // Only hidden views need a live focus check between visibility snapshots.
+            if (ShouldDeferSkinApplication(slot, views[slot].hasFrame, currentVisibleMask, UNKNOWN_SESSION)) {
+                const int focus = ForegroundWindowSession();
+                const int effectiveFocus = IsSecondarySession(focus) ? focus : currentForegroundSession;
+                if (slot != effectiveFocus && EnqueueDeferredSkin(slot, animated)) return;
+            }
+            // This immediate rebuild supersedes any queued one. The deque still
+            // owns the weak handle until it is popped, compacted or released.
+            if (!pendingSkinIndex[slot].empty()) pendingSkinIndex[slot].erase(animated);
         }
     }
     fn(animated, methodInfo);
@@ -511,12 +512,10 @@ void FlushDeferredSkins(std::uint32_t visibleSessionsMask, int foregroundSession
 
     // If a visible background view was starved on a previous frame (e.g. a single foreground
     // item exceeded the frame budget), serve it first so background views never stall indefinitely.
-    std::uint32_t frameServedMask = 0;
     if (IsSecondarySession(priorityBgSlot) && maxBgWaitFrames > 0) {
         if (DrainSessionSkins(priorityBgSlot, frameStart, frameBudgetUs,
                                SkinFlushBudgetUs(priorityBgSlot, foregroundSession), frameProcessed) > 0) {
             bgWaitFrames[priorityBgSlot] = 0;
-            frameServedMask |= (1u << priorityBgSlot);
         }
     }
 
@@ -534,19 +533,18 @@ void FlushDeferredSkins(std::uint32_t visibleSessionsMask, int foregroundSession
     int nextStartIdx = startPtr;
     for (int offset = 0; offset < secondaryCount; ++offset) {
         const int s = FIRST_SECONDARY_SESSION + ((startPtr - FIRST_SECONDARY_SESSION + offset) % secondaryCount);
-        if (s == foregroundSession) continue;
+        // A priority drain already spent this slot's slice and may have
+        // closed and reopened it while executing a callback.
+        if (s == foregroundSession || s == priorityBgSlot) continue;
         if ((visibleSessionsMask & (1u << s)) == 0) continue;
         if (pendingSkins[s].empty()) continue;
         if (!CanContinueSkinFlush(frameProcessed, ElapsedUs(frameStart), frameBudgetUs)) {
-            if ((frameServedMask & (1u << s)) == 0) {
-                ++bgWaitFrames[s];
-            }
+            ++bgWaitFrames[s];
             continue;
         }
         if (DrainSessionSkins(s, frameStart, frameBudgetUs,
                                SkinFlushBudgetUs(s, foregroundSession), frameProcessed) > 0) {
             bgWaitFrames[s] = 0;
-            frameServedMask |= (1u << s);
             nextStartIdx = FIRST_SECONDARY_SESSION + ((s - FIRST_SECONDARY_SESSION + 1) % secondaryCount);
         }
     }

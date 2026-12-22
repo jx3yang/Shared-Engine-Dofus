@@ -294,6 +294,8 @@ void CheckResizeRecovery() {
     const auto frame = SetupFrame();
     view.renderTarget.owned = true; // This test checks retirement of a view-created target.
     view.bitmap.bmiHeader.biHeight = height; // D3D12 bottom-up DIB
+    CHECK(EnsureViewDibBuffers(slot));
+    view.displayedBuffer = 1;
     SetPresenterStatus(false, 12);
     bootstraps[slot].texture = &original;
     viewApi.graphicsDeviceType = [](const void*) { return DIRECT3D12; };
@@ -335,11 +337,13 @@ void CheckResizeRecovery() {
     UpdateView(slot, frame);
     CHECK(allocAttempts == 2);
     allowRetention = true;
+    CHECK(view.dibBuffers[0].pixels && view.dibBuffers[1].pixels);
     display.now = 10'650;
     UpdateView(slot, frame);
     CHECK(allocAttempts == 3 && !replacement.destroyed && replacement.w == 800 && replacement.h == 450
           && view.textureResizeRetries == 0 && view.nextResizeRetryMs == 0);
     CHECK(view.bitmap.bmiHeader.biHeight == 450);
+    CHECK(!view.dibBuffers[0].pixels && !view.dibBuffers[1].pixels && view.displayedBuffer == 0);
     CHECK(view.bytes == 800 * 450 * 4 && view.textureHandle == &replacement);
     CHECK(cameraTarget == &replacement && panelTarget == &replacement && bootstraps[slot].texture == &replacement);
     CHECK(view.replacedTextureHandle == &original && !original.destroyed && !releasedOld);
@@ -352,6 +356,7 @@ void CheckResizeRecovery() {
     SetPresenterStatus(true, 12);
     UpdateView(slot, frame);
     CHECK(view.d3d12InitDeferred && view.d3d12Recoveries == 1 && !GetD3D12PresentationStatus(slot).active);
+    CHECK(view.lastPresentedImages == 0);
     // Force the recovery deadline without sleeps, with the graphics device unavailable.
     viewApi.graphicsDeviceType = [](const void*) { return 0; };
     view.nextD3D12RetryMs = UINT64_MAX;
@@ -365,6 +370,9 @@ void CheckResizeRecovery() {
     }
     CHECK(view.loggedD3D12Failure && !view.readbackFailed && view.window);
     viewApi.graphicsDeviceType = [](const void*) { return DIRECT3D12; };
+    SetPresenterStatus(false, 1);
+    UpdateView(slot, frame);
+    CHECK(view.lastPresentedImages == 1);
     view.d3d12Recoveries = 8;
     SetPresenterStatus(true, 12);
     UpdateView(slot, frame);

@@ -79,7 +79,9 @@ FramePresentation<ViewCount> SchedulePresentation(std::uint64_t frame,
     // VisibleBackground render frames whenever idle slots exist, avoiding 3-camera spikes.
     for (std::size_t i = 0; i < ViewCount; ++i) {
         if (views[i] != ViewPresentation::Covered) continue;
-        std::size_t phase = i * previewInterval / ViewCount;
+        // Center each preview in its slot. Phase zero is already used by the
+        // neutral host and covered primary camera.
+        std::size_t phase = (2 * i + 1) * previewInterval / (2 * ViewCount);
         if (backgroundCount > 0 && backgroundCount < backgroundPeriod) {
             const std::size_t rem = phase % backgroundPeriod;
             if (rem < backgroundCount) {

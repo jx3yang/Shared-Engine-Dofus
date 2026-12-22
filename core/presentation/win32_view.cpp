@@ -835,6 +835,9 @@ void UpdateView(int s, const ViewFrame& frame) {
                         }
                         v.textureHandle = newHandle;
                         texture = newTexture;
+                        // A later GDI fallback must allocate for the new byte count.
+                        ReleaseViewDibBuffers(s);
+                        v.displayedBuffer = 0;
                         v.bitmap.bmiHeader.biWidth = static_cast<LONG>(newSize.width);
                         const LONG height = static_cast<LONG>(newSize.height);
                         v.bitmap.bmiHeader.biHeight = v.bitmap.bmiHeader.biHeight < 0 ? -height : height;
@@ -895,6 +898,11 @@ void UpdateView(int s, const ViewFrame& frame) {
     auto presentation = GetGpuPresentationStatus(s);
     if (presentation.failed) {
         CloseGpuPresenter(s);
+        // The replacement presenter counts from zero. Exclude the recovery
+        // interval from partial FPS samples.
+        v.lastPresentedImages = 0;
+        v.frameSample.Interrupt();
+        v.foregroundSample.Interrupt();
         presentation = {};
         // The 3.8 client lacks AsyncGPUReadback.Request. A transient GPU presenter failure
         // would leave the view blank without a retry.

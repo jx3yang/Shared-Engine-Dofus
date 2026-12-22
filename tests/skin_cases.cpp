@@ -105,6 +105,25 @@ void CheckSkinDeferral() {
     CHECK(calls == 4 && releases == 6 && invalidReleases == 0 && liveHandles.empty());
     ReleaseDeferredSkins(1);
 
+    // Priority service and round-robin must not drain two generations in one frame.
+    FlushDeferredSkins(0, 2);
+    enqueue(objA);
+    bgWaitFrames[1] = 1;
+    mode = 2;
+    FlushDeferredSkins(2, 2);
+    CHECK(calls == 5 && releases == 7 && liveHandles.count(&objC) == 1);
+    FlushDeferredSkins(2, 2);
+    CHECK(calls == 6 && releases == 8 && invalidReleases == 0 && liveHandles.empty());
+
+    // A synchronous update on reveal supersedes the old hidden request.
+    FlushDeferredSkins(0, 2);
+    enqueue(objA);
+    currentVisibleMask = 2;
+    enqueue(objA);
+    CHECK(calls == 7);
+    FlushDeferredSkins(2, 1);
+    CHECK(calls == 7 && releases == 9 && invalidReleases == 0 && liveHandles.empty());
+
     // 4. O(1) deduplication and GC address reuse: distinct enqueues do not scan the queue.
     static std::size_t targetLookups{};
     static std::size_t nextHandleId = 1;
@@ -151,6 +170,21 @@ void CheckSkinDeferral() {
     CHECK(targetLookups == 2 && pendingSkins[1].size() == batch.size() + 1);
     ReleaseDeferredSkins(1);
     CHECK(invalidReleases == 0 && handleToObj.empty());
+
+    // A second hide can enqueue the same object before its superseded
+    // handle is collected. Compaction must preserve only the current one.
+    FlushDeferredSkins(0, 2);
+    enqueue(objA);
+    currentVisibleMask = 2;
+    enqueue(objA);
+    currentVisibleMask = 0;
+    enqueue(objA);
+    CHECK(handleToObj.size() == 2);
+    CompactDeadSkins(1);
+    CHECK(handleToObj.size() == 1 && pendingSkins[1].size() == 1);
+    CHECK(pendingSkinIndex[1].at(&objA) == pendingSkins[1].front().handle);
+    FlushDeferredSkins(2, 1);
+    CHECK(calls == 9 && invalidReleases == 0 && handleToObj.empty());
 
     // 5. Expired weak handles count toward the frame budget so draining stops near 4 ms.
     FlushDeferredSkins(0, 2);

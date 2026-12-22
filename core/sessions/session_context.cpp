@@ -57,6 +57,13 @@ int SessionFromVisualBus(void* bus) {
 
 
 PreviousVisualContext EnterVisualContext(int requested, SwitchOrigin origin) {
+    // Only the Unity thread owns layers, factories and option mirrors. A worker
+    // callback can carry a thread-local owner but must never snapshot these globals.
+    if (GetCurrentThreadId() != mainThread) {
+        const PreviousVisualContext previous{visualSession, UNKNOWN_SESSION};
+        if (IsValidSession(requested)) visualSession = requested;
+        return previous;
+    }
     PreviousVisualContext prevVal{visualSession, ActiveLayerSlot(), false, false, false, false, false,
                                   activeEntityFactorySession, activeActorConvertersSession, activeStaticMapSession,
                                   activeGenericStaticsSession, {}, outOfContextDevices};
@@ -154,6 +161,10 @@ PreviousVisualContext EnterVisualContext(int requested, SwitchOrigin origin) {
 
 
 void LeaveVisualContext(const PreviousVisualContext& prevVal) {
+    if (prevVal.sessionLayers == UNKNOWN_SESSION) {
+        visualSession = prevVal.session;
+        return;
+    }
     const bool switchedLayers = ActiveLayerSlot() != prevVal.sessionLayers;
     const bool actualSwitch = prevVal.switchedFactory || prevVal.switchedGenericStatics
         || prevVal.switchedStaticMap || prevVal.switchedConverters || switchedLayers || prevVal.switchedMouse;
@@ -418,7 +429,7 @@ void HandleMouseDispatch(void* evt, void* panelObj, int pointerId, std::uintptr_
     }
     const auto prevVal = isSec
         ? EnterVisualContext(panelSlot, SwitchOrigin::UiPointer)
-        : PreviousVisualContext{visualSession, ActiveLayerSlot()};
+        : PreviousVisualContext{};
     __try {
         reinterpret_cast<void (*)(void*, void*, int, std::uintptr_t, const void*)>(original)(
             evt, panelObj, pointerId, position, methodInfo);

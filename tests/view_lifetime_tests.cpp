@@ -10,6 +10,7 @@
 #include "test_check.h"
 #include <limits>
 #include <string_view>
+#include <thread>
 
 namespace shared_engine {
 
@@ -170,6 +171,24 @@ void CheckOptions() {
     options[last - 1].loaded[2] = 1;
     SyncOptionMirrors(last);
     CHECK((flags == decltype(flags){1, 1, 1}) && activeOptionMirrors == last);
+    // A worker with no owner must not restore the host's option flags
+    // while the Unity thread is using a secondary session.
+    const int beforeWorker = writes;
+    std::thread worker([] {
+        const auto previous = EnterVisualContext(UNKNOWN_SESSION);
+        LeaveVisualContext(previous);
+        const auto outer = EnterVisualContext(1);
+        CHECK(visualSession == 1);
+        const auto inner = EnterVisualContext(0);
+        CHECK(visualSession == 0);
+        LeaveVisualContext(inner);
+        CHECK(visualSession == 1);
+        LeaveVisualContext(outer);
+        CHECK(visualSession == UNKNOWN_SESSION);
+    });
+    worker.join();
+    CHECK(writes == beforeWorker && activeOptionMirrors == last);
+    CHECK((flags == decltype(flags){1, 1, 1}));
     ResetSessionOptions(last);
     CHECK(options[last - 1].loaded[0] == 0 && options[last - 1].loaded[1] == 0 && options[last - 1].loaded[2] == 0);
     CHECK(activeOptionMirrors == 0 && flags == host);
