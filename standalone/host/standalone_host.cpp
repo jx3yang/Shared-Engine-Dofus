@@ -133,7 +133,11 @@ const HostConfig& GetHostConfig() {
         "DOFUS_SHARED_HOT_ATTACH",
         background_host::HotAttachEnvironment,
         L"DOFUS_SHARED_PERF",
+#ifdef SHARED_PROFILE_BUILD
+        false, // Default on for this build only. DOFUS_SHARED_PERF=0 still opts out.
+#else
         true,
+#endif
         L"Dofus.SharedEngine.View",
         "DofusSharedMouse",
         R"({"name":"DofusSharedMouse","extend":"Mouse","runInBackground":"enabled"})",

@@ -69,6 +69,34 @@ struct SkinCoalesceState {
 };
 
 #ifdef DOFUS_SHARED_ENGINE
+// Unity main thread only. Counts describe operations within a sampling window,
+// so queued updates may complete in a later window or be discarded on close.
+struct SkinActivity {
+    unsigned immediate = 0;
+    unsigned queued = 0;
+    unsigned deduplicated = 0;
+    unsigned superseded = 0;
+    unsigned applied = 0;
+    unsigned skipped = 0;
+    unsigned suppressed = 0; // Individual AddSkin calls with renderer detached.
+    unsigned rebuilt = 0;    // Completed SetCustomisation calls after batching.
+    unsigned failed = 0;     // Batch could not be applied to its renderer.
+};
+
+inline thread_local SkinActivity skinActivity{};
+inline thread_local bool skinActivityEnabled = false;
+
+inline void EnableSkinActivity(bool enabled) noexcept {
+    skinActivity = {};
+    skinActivityEnabled = enabled;
+}
+
+inline SkinActivity TakeSkinActivity() noexcept {
+    const auto activity = skinActivity;
+    skinActivity = {};
+    return activity;
+}
+
 bool BindSkinDeferralApi(void* gameModule);
 void HandleApplyAnimatedSkins(void* animated, const void* original, const void* methodInfo);
 void HandleApplySkinListStateMachine(void* stateMachine, const void* original, const void* methodInfo);

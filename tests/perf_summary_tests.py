@@ -1,0 +1,37 @@
+import sys
+from pathlib import Path
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts.perf_summary import summarize
+
+
+WINDOW = ("PERF_WIN wins=4 vis=1 focus=B trames=300 fps=60.0 "
+          "dt_ms(avg=16.67 p50=16.67 p95=19.00 p99=23.10 max=50.01) "
+          "pics(>28ms=1 >50ms=1) target=60 vsync=0 RAM_MB(ws=200 priv=250) "
+          "GC_MB(heap=0 used=0) CPU(proc=9.0% cores=72.0%) elapsed_ms=5000 private_ws_mb=130")
+SKINS = ("  SKINS immediate=2 queued=3 deduplicated=1 superseded=0 applied=1 skipped=0 "
+         "suppressed=7 rebuilt=2 failed=1 utc=2026-01-01")
+
+
+class SummaryTests(unittest.TestCase):
+    def test_groups_visibility_and_keeps_only_numeric_fields(self):
+        a, b = summarize(["unknown text", WINDOW, SKINS,
+                          "  SEQUENCER matched=1 host_fallback=3 unknown=2 changed_view=0",
+                          WINDOW.replace("60.0 ", "30.0 "), "  SKINS immediate=7",
+                          WINDOW.replace("vis=1", "vis=2")])
+        self.assertEqual((a["samples"], a["median_window_fps"], a["frames_ge_50ms"]), (2, 45, 2))
+        self.assertEqual(a["skins"]["samples"], 1)
+        self.assertEqual(a["sequencer"]["host_fallback"], 3)
+        self.assertEqual(a["skin_failure_windows_end_ms"], [5000])
+        self.assertNotIn("unknown text", str(a))
+        self.assertNotIn("skins", b)
+        self.assertEqual((b["visible"], b["peak_private_mb"]), (2, 250))
+
+    def test_missing_metrics_and_incomplete_windows(self):
+        self.assertEqual(summarize(["PERF_INIT", SKINS, "PERF_WIN wins=1"]), [])
+        row, = summarize([WINDOW.replace("priv=250", "priv=-1").replace("9.0%", "-1.0%"),
+                          "PERF_WIN wins=1", SKINS])
+        self.assertIsNone(row["peak_private_mb"])
+        self.assertIsNone(row["median_process_cpu_pct"])
+        self.assertNotIn("skins", row)

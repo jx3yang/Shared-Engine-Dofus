@@ -7,13 +7,14 @@ namespace shared_engine {
 #ifdef DOFUS_SHARED_ENGINE
 
 void PresentViewFrame(const ViewFrame& viewFrame) {
-    if (viewFrame.hasFirstFrame) {
+    const bool profile = viewFrame.hasFirstFrame && IsPerfEnabled();
+    if (profile) {
         const int focusS = viewFrame.focusedSession;
         const char focusChar = IsValidSession(focusS) ? SessionLetter(focusS) : '-';
         BeginPerfFrame(focusChar, viewFrame.windowCount, static_cast<int>(viewFrame.presentation.visibleCount),
                        viewApi.targetFrameRate(nullptr), viewApi.currentVsync(nullptr));
     }
-    const std::uint64_t tPresent = viewFrame.hasFirstFrame ? PerfClock() : 0;
+    const std::uint64_t tPresent = profile ? PerfClock() : 0;
     for (int s = 1; s < MAX_SESSIONS; ++s) {
         if (!views[s].textureHandle) continue;
         __try {

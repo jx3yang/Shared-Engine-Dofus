@@ -143,6 +143,7 @@ def build_standalone_dll(
     build_dir: Path,
     version: str,
     *,
+    profile_build: bool = False,
     patch_descriptor: dict,
     inputs_sha256: tuple[bytes, bytes, bytes],
     additional_validation: Callable[[Path], None] | None = None,
@@ -156,7 +157,7 @@ def build_standalone_dll(
         generated = build_dir / "generated"
         profiles.generate_client_symbols_header(version, generated)
         profiles.generate_standalone_patch_header(patch_descriptor, version, inputs_sha256, generated)
-        return _link_standalone(output_dir, build_dir, generated, vcvars, additional_validation)
+        return _link_standalone(output_dir, build_dir, generated, vcvars, additional_validation, profile_build)
 
 
 def _link_standalone(
@@ -165,6 +166,7 @@ def _link_standalone(
     generated: Path,
     vcvars: Path,
     additional_validation: Callable[[Path], None] | None,
+    profile_build: bool = False,
 ) -> Path:
     if CORE_DIR != PROJECT_DIR / "core" or any(
         not path.resolve().is_relative_to(PROJECT_DIR) for path in CORE_SOURCES + STANDALONE_SOURCES
@@ -178,13 +180,14 @@ def _link_standalone(
     dll_out = output_dir / "version.dll"
     def_file = STANDALONE_DIR / "bootstrap/version_proxy.def"
     batch = build_dir / "compiler-standalone.cmd"
+    profile_flag = "/DSHARED_PROFILE_BUILD " if profile_build else ""
     with stage_artifact(dll_out) as staged:
         commandes = (
             f'@echo off\ncall "{vcvars}" >nul\nif errorlevel 1 exit /b 1\n'
             f'rc /nologo /fo "{loading_resource}" "{resource_script}"\nif errorlevel 1 exit /b 1\n'
             f'cl /nologo /MP /Brepro /std:c++17 /O2 /W4 /WX /EHsc /MT /utf-8 /DUNICODE /D_UNICODE '
             f'/D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /DNTDDI_VERSION=0x0A000002 '
-            f'/DDOFUS_SHARED_ENGINE /I"{generated}" /I"{CORE_DIR}" /I"{PROJECT_DIR}" /LD {sources} '
+            f'/DDOFUS_SHARED_ENGINE {profile_flag}/I"{generated}" /I"{CORE_DIR}" /I"{PROJECT_DIR}" /LD {sources} '
             f'"{loading_resource}" /Fo"{build_dir}\\\\" /Fe"{staged}" '
             f'/link /DEF:"{def_file}" /Brepro /DEBUG:NONE /NOCOFFGRPINFO /INCREMENTAL:NO '
             f'/DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /CETCOMPAT '
@@ -227,6 +230,10 @@ def main() -> None:
         default=PROJECT_DIR / "obj",
         help="Dossier temporaire pour les objets MSVC (.obj/.lib/.exp).",
     )
+    parser.add_argument(
+        "--profile", action="store_true",
+        help="Activer les mesures locales par défaut, sans échantillonnage de pile.",
+    )
     args = parser.parse_args()
 
     original = (args.assembly or installed_assembly()).resolve()
@@ -263,7 +270,7 @@ def main() -> None:
         bytes.fromhex(profile["metadata_sha256"]),
     )
     dll_path = build_standalone_dll(
-        out_dir, args.work, version, patch_descriptor=descriptor, inputs_sha256=inputs_sha256,
+        out_dir, args.work, version, profile_build=args.profile, patch_descriptor=descriptor, inputs_sha256=inputs_sha256,
     )
     print(
         f"version.dll autonome préparée pour Dofus {version} : {dll_path} "

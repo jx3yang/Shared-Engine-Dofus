@@ -74,12 +74,17 @@ void CheckSkinDeferral() {
     };
 
     // 1. Deduplicate hidden updates: two calls on the same hidden object produce one flush and one release.
+    EnableSkinActivity(true);
     FlushDeferredSkins(0, 2);
     enqueue(objA);
     enqueue(objA);
     CHECK(calls == 0 && liveHandles.size() == 1 && releases == 0);
     FlushDeferredSkins(2, 1);
     CHECK(calls == 1 && releases == 1 && invalidReleases == 0 && liveHandles.empty());
+    const auto first = TakeSkinActivity();
+    CHECK(first.queued == 1 && first.deduplicated == 1 && first.applied == 1);
+    CHECK(first.immediate == 0 && first.skipped == 0);
+    CHECK(TakeSkinActivity().applied == 0);
 
     // 2. Reentrant LibereSkinsDifferes(1) with multiple queued items: zero double-release and remaining items freed once.
     FlushDeferredSkins(0, 2);
@@ -116,6 +121,7 @@ void CheckSkinDeferral() {
     CHECK(calls == 6 && releases == 8 && invalidReleases == 0 && liveHandles.empty());
 
     // A synchronous update on reveal supersedes the old hidden request.
+    TakeSkinActivity();
     FlushDeferredSkins(0, 2);
     enqueue(objA);
     currentVisibleMask = 2;
@@ -123,6 +129,9 @@ void CheckSkinDeferral() {
     CHECK(calls == 7);
     FlushDeferredSkins(2, 1);
     CHECK(calls == 7 && releases == 9 && invalidReleases == 0 && liveHandles.empty());
+    const auto reveal = TakeSkinActivity();
+    CHECK(reveal.queued == 1 && reveal.immediate == 1 && reveal.superseded == 1);
+    CHECK(reveal.applied == 0 && reveal.skipped == 0);
 
     // 4. O(1) deduplication and GC address reuse: distinct enqueues do not scan the queue.
     static std::size_t targetLookups{};
@@ -187,6 +196,7 @@ void CheckSkinDeferral() {
     CHECK(calls == 9 && invalidReleases == 0 && handleToObj.empty());
 
     // 5. Expired weak handles count toward the frame budget so draining stops near 4 ms.
+    TakeSkinActivity();
     FlushDeferredSkins(0, 2);
     for (int i = 0; i < 12; ++i) {
         enqueue(batch[static_cast<std::size_t>(i)]);
@@ -200,6 +210,7 @@ void CheckSkinDeferral() {
     const std::uint64_t elapsedExpiredUs = ElapsedUs(startExpired);
     spinPerLookupUs = 0;
     CHECK(!pendingSkins[1].empty() && pendingSkins[1].size() < 12);
+    CHECK(TakeSkinActivity().skipped == 12 - pendingSkins[1].size());
     CHECK(elapsedExpiredUs < 6500ULL);
     ReleaseDeferredSkins(1);
     CHECK(invalidReleases == 0 && handleToObj.empty());
@@ -237,6 +248,46 @@ void CheckSkinDeferral() {
     ReleaseDeferredSkins(1);
     ReleaseDeferredSkins(2);
     CHECK(invalidReleases == 0 && handleToObj.empty());
+
+    // Two suppressed updates on one customisable animator produce a single
+    // rebuild. Losing its renderer before the final flush counts as a failure.
+    struct FakeAnimator {
+        void* renderer;
+        void* empty;
+        std::int32_t method;
+        bool modified;
+    };
+    static int renderer{}, rebuilds{};
+    FakeAnimator actor{&renderer, nullptr, RENDERING_METHOD_CUSTOMISABLE, false};
+    api.objectGetClass = [](void* obj) { return obj; };
+    apiSkins.coalesceReady = true;
+    apiSkins.customisableRendererClass = &renderer;
+    apiSkins.offRenderer = offsetof(FakeAnimator, renderer);
+    apiSkins.offRenderingMethod = offsetof(FakeAnimator, method);
+    apiSkins.offCustomisationSlots = apiSkins.offIntendedEmpty = apiSkins.offRuleEmpty = offsetof(FakeAnimator, empty);
+    apiSkins.offHasModifiedSkinIds = offsetof(FakeAnimator, modified);
+    apiSkins.fnSetCustomisation = [](void* target, void*, void*, void*, void*, const void*) {
+        CHECK(target == &renderer);
+        ++rebuilds;
+    };
+    const auto add = +[](void* obj, void*, const void*) {
+        CHECK(static_cast<FakeAnimator*>(obj)->renderer == nullptr);
+    };
+    TakeSkinActivity();
+    coalesceState.Enter();
+    for (int i = 0; i < 2; ++i) {
+        HandleAddAnimator2DSkin(&actor, nullptr, reinterpret_cast<const void*>(add), nullptr);
+        CHECK(actor.renderer == &renderer);
+    }
+    FlushCoalescedSetCustomisation(coalesceState.Exit());
+    const auto batchStats = TakeSkinActivity();
+    CHECK(batchStats.suppressed == 2 && batchStats.rebuilt == 1 && batchStats.failed == 0 && rebuilds == 1);
+    actor.renderer = nullptr;
+    FlushCoalescedSetCustomisation(&actor);
+    CHECK(TakeSkinActivity().failed == 1);
+    EnableSkinActivity(false);
+    FlushCoalescedSetCustomisation(&actor);
+    CHECK(TakeSkinActivity().failed == 0);
 }
 
 } // namespace shared_engine

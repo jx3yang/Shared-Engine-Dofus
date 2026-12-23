@@ -1,0 +1,85 @@
+"""Summarize complete Shared Engine reporting windows without printing raw log lines."""
+
+import argparse
+from collections import defaultdict
+from collections.abc import Iterable
+import json
+from pathlib import Path
+import re
+from statistics import median
+
+
+WINDOW = re.compile(
+    r"PERF_WIN wins=(\d+) vis=(\d+) focus=\S trames=(\d+) fps=(\d+\.\d+) "
+    r"dt_ms\(avg=\S+ p50=\S+ p95=(\d+\.\d+) p99=\S+ max=\S+\) "
+    r"pics\(>28ms=\d+ >50ms=(\d+)\).*?RAM_MB\(ws=\S+ priv=(-?\d+)\).*?"
+    r"CPU\(proc=(-?\d+\.\d+)% cores=\S+\) elapsed_ms=(\d+) "
+)
+FIELDS = {
+    "SKINS": "immediate queued deduplicated superseded applied skipped suppressed rebuilt failed".split(),
+    "SEQUENCER": "matched host_fallback unknown changed_view".split(),
+}
+
+
+def summarize(lines: Iterable[str]) -> list[dict]:
+    groups = defaultdict(list)
+    sample = None
+    for line in lines:
+        line = line.strip()
+        if line.startswith("PERF_WIN "):
+            sample = None
+            match = WINDOW.match(line)
+            if match:
+                wins, vis, frames, fps, p95, slow, memory, cpu, elapsed = match.groups()
+                sample = dict(frames=int(frames), fps=float(fps), p95=float(p95), slow=int(slow),
+                              memory=int(memory), cpu=float(cpu), elapsed=int(elapsed))
+                groups[int(wins), int(vis)].append(sample)
+        elif sample is not None:
+            label, _, values = line.partition(" ")
+            if label in FIELDS:
+                counts = dict(re.findall(r"\b([a-z_]+)=(\d+)\b", values))
+                if all(key in counts for key in FIELDS[label]):
+                    sample[label] = {key: int(counts[key]) for key in FIELDS[label]}
+
+    result = []
+    for (wins, vis), rows in sorted(groups.items()):
+        def valid(key):
+            return [row[key] for row in rows if row[key] >= 0]
+
+        item = {
+            "windows": wins, "visible": vis, "samples": len(rows),
+            "frames": sum(valid("frames")), "frames_ge_50ms": sum(valid("slow")),
+            "median_window_fps": median(valid("fps")),
+            "worst_window_p95_ms": max(valid("p95")),
+            "median_process_cpu_pct": median(valid("cpu")) if valid("cpu") else None,
+            "peak_private_mb": max(valid("memory"), default=None),
+        }
+        for label, keys in FIELDS.items():
+            complete = [row[label] for row in rows if label in row]
+            if complete:
+                item[label.lower()] = dict(samples=len(complete))
+                item[label.lower()].update({key: sum(row[key] for row in complete) for key in keys})
+        item["skin_failure_windows_end_ms"] = [
+            row["elapsed"] for row in rows if row.get("SKINS", {}).get("failed")
+        ]
+        result.append(item)
+    return result
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("log", type=Path, help="A shared-engine-perf-*.log file or its directory")
+    path = parser.parse_args().log
+    if path.is_dir():
+        path = max(path.glob("shared-engine-perf-*.log"), key=lambda p: p.stat().st_mtime_ns, default=None)
+    if not path:
+        parser.error("No performance log found")
+    with path.open(encoding="utf-8", errors="replace") as lines:
+        result = summarize(lines)
+    if not result:
+        parser.error("No performance window found yet")
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -30,6 +30,14 @@ La bêta sert à évaluer la **stabilité** et la **compatibilité** sur des mac
 > [!NOTE]
 > Le dépôt public permet d’exécuter les tests portables, mais **ne compilera pas tel quel** : la compilation complète de `version.dll` nécessite trois fichiers non distribués sur GitHub (`scripts/patch_profiles.py`, `core/profiles/profile-<version>.json` et `core/profiles/symbols-<version>.json` de même version). Ces fichiers sont disponibles sur [le Discord du projet](https://discord.gg/V4t4Xg8Ahz).
 
+## Mesurer une session sous Windows
+
+Avec les prérequis de compilation et les trois fichiers privés, exécutez depuis la racine du dépôt `python -m scripts.build_standalone --profile --out dist/profile`. Cette variante active les mesures locales par défaut et désactive l’échantillonnage de pile. La compilation ordinaire conserve le comportement habituel. La variable `DOFUS_SHARED_PERF=0` désactive les mesures dans les deux variantes.
+
+Après une session, lancez `python -m scripts.perf_summary "<dossier du jeu>/shared-engine-logs"` pour résumer le dernier journal de performances. Vous pouvez aussi indiquer un fichier `shared-engine-perf-*.log` précis. Le résumé regroupe les intervalles de cinq secondes par nombre de fenêtres ouvertes et visibles à la fin de chaque intervalle. Il indique la médiane des FPS, le pire p95 par intervalle, les trames d’au moins 50 ms, le CPU du processus et le pic de mémoire privée.
+
+Les compteurs `SKINS` suivent les mises à jour différées et les reconstructions du rendu personnalisé. Les compteurs `SEQUENCER` indiquent comment le moteur a choisi la session pour les séquences de combat. Un retour au contexte hôte peut être légitime. Ces compteurs ne donnent ni l’identité du joueur ni le nom de l’animation affichée.
+
 ## Partager un retour
 
 Un résultat stable après deux heures nous aide autant qu’un plantage reproductible. Dans une issue GitHub, précisez les versions de Windows, de DOFUS et de Shared Engine, le processeur, la carte graphique, la mémoire vive et le nombre d’écrans.

@@ -4,6 +4,7 @@
 #include "test_check.h"
 
 namespace {
+bool profile = true;
 int reports = 0;
 int presentTimed = 0;
 char lastFocus = '?';
@@ -12,6 +13,8 @@ std::array<int, shared_engine::MAX_SESSIONS> updates{};
 }
 
 namespace shared_engine {
+bool IsPerfEnabled() noexcept { return profile; }
+
 void BeginPerfFrame(char focus, int windows, int visible, int rate, int sync) {
     CHECK(windows == 3 && visible == 2);
     CHECK(rate == 120 && sync == 1);
@@ -62,4 +65,11 @@ int main() {
     CHECK(reports == 2 && presentTimed == 2 && lastFocus == '-' && stopped == 1);
     CHECK(updates[1] == 2 && updates[2] == 1 && updates.back() == 2);
     for (int index = 3; index < MAX_SESSIONS - 1; ++index) CHECK(updates[index] == 0);
+    // With profiling disabled, presentation must never call the Unity timing getters.
+    profile = false;
+    viewApi.targetFrameRate = nullptr;
+    viewApi.currentVsync = nullptr;
+    PresentViewFrame(frame);
+    CHECK(reports == 2 && presentTimed == 2);
+    CHECK(updates[1] == 3 && updates.back() == 3);
 }

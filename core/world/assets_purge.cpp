@@ -334,6 +334,26 @@ void PurgeDeferredAnimatedAssets(bool unbudgeted = false) {
     }
 }
 
+// Close, delayed unload and periodic sweeps can run with no deferred work.
+// Avoid enumerating every scene and allocating map inventories in that case.
+void PurgeDeferredAssetsNow() {
+    if (!deferredAnimatedAssets.empty()) {
+        animatedAssetsCacheFrame = -1;
+        PrepareLiveAnimatedAssets();
+        PurgeDeferredAnimatedAssets(true);
+    } else if (!mhyReleaseGuardActive) {
+        // A nested cleanup must preserve the enclosing eviction's live set.
+        animatedAssetsCacheFrame = -1;
+        liveAnimatedAssets.clear();
+        TrimIdleQueue(liveAnimatedAssets);
+    }
+    if (deferredUuMaps.empty() && deferredMapTextures.empty()) return;
+    std::vector<std::int64_t> protectedMaps;
+    CollectProtectedMaps(protectedMaps);
+    PurgeDeferredUuMaps(protectedMaps, nullptr, true);
+    PurgeDeferredMapTextures(protectedMaps);
+}
+
 } // namespace
 
 
@@ -358,12 +378,7 @@ void ReleaseDeferredAssetCaches(bool fullShutdown) {
     if (GetCurrentThreadId() != mainThread) return;
     if (fullShutdown) {
         if (mapApiReady && worldApiReady) {
-            PrepareLiveAnimatedAssets();
-            PurgeDeferredAnimatedAssets(true);
-            std::vector<std::int64_t> protectedMaps;
-            CollectProtectedMaps(protectedMaps);
-            PurgeDeferredUuMaps(protectedMaps, nullptr, true);
-            PurgeDeferredMapTextures(protectedMaps);
+            PurgeDeferredAssetsNow();
         }
         for (const auto& e : deferredAnimatedAssets) {
             if (e.handle) viewApi.release(e.handle);
@@ -422,13 +437,7 @@ bool PurgeUnusedAssetsIfDue(ULONGLONG nowMs) {
     if (nowTick < nextCloseAssetCleanupMs) return false;
     nextCloseAssetCleanupMs = 0;
     if (mapApiReady && worldApiReady && IsSecondaryWorldActive()) {
-        animatedAssetsCacheFrame = -1;
-        PrepareLiveAnimatedAssets();
-        PurgeDeferredAnimatedAssets(true);
-        std::vector<std::int64_t> protectedMaps;
-        CollectProtectedMaps(protectedMaps);
-        PurgeDeferredUuMaps(protectedMaps, nullptr, true);
-        PurgeDeferredMapTextures(protectedMaps);
+        PurgeDeferredAssetsNow();
     }
     if (worldApiReady && worldApi.unloadUnusedAssets) {
         // Collect managed wrappers before Unity checks whether native textures and meshes are still in use.
@@ -474,13 +483,7 @@ bool PurgeUnusedAssetsPeriodicallyIfDue(ULONGLONG nowMs) {
     }
     nextPeriodicAssetCleanupMs = nowTick + kPeriodicUnloadIntervalMs;
     if (mapApiReady && IsSecondaryWorldActive()) {
-        animatedAssetsCacheFrame = -1;
-        PrepareLiveAnimatedAssets();
-        PurgeDeferredAnimatedAssets(true);
-        std::vector<std::int64_t> protectedMaps;
-        CollectProtectedMaps(protectedMaps);
-        PurgeDeferredUuMaps(protectedMaps, nullptr, true);
-        PurgeDeferredMapTextures(protectedMaps);
+        PurgeDeferredAssetsNow();
     }
     worldApi.unloadUnusedAssets(nullptr);
     LogVerbose("world=periodic_unload_unused_assets");
@@ -495,13 +498,7 @@ void PurgeAssetsAfterSessionClose() {
     // Release orphaned map entries now. Batch native asset cleanup until scene unloading completes.
     HandleUuReleaseBundle(1, nullptr, nullptr);
     HandleUuReleaseBundle(0, nullptr, nullptr);
-    animatedAssetsCacheFrame = -1;
-    PrepareLiveAnimatedAssets();
-    PurgeDeferredAnimatedAssets(true);
-    std::vector<std::int64_t> protectedMaps;
-    CollectProtectedMaps(protectedMaps);
-    PurgeDeferredUuMaps(protectedMaps, nullptr, true);
-    PurgeDeferredMapTextures(protectedMaps);
+    PurgeDeferredAssetsNow();
     ScheduleCloseAssetCleanup();
 }
 

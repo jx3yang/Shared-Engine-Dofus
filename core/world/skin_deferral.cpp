@@ -155,11 +155,15 @@ void ResolveAnimatedFields(void* animated) {
     }
 }
 
-void FlushCoalescedSetCustomisation(void* animator) noexcept {
-    if (!animator || !apiSkins.coalesceReady || !UnityNativePointer(animator)) return;
+void CountSkinActivity(unsigned& count) noexcept {
+    if (skinActivityEnabled) ++count;
+}
+
+bool TrySetCustomisation(void* animator) noexcept {
+    if (!animator || !apiSkins.coalesceReady || !UnityNativePointer(animator)) return false;
     __try {
         void* renderer = ReadFieldRaw<void*>(animator, apiSkins.offRenderer);
-        if (!renderer || api.objectGetClass(renderer) != apiSkins.customisableRendererClass) return;
+        if (!renderer || api.objectGetClass(renderer) != apiSkins.customisableRendererClass) return false;
         void* slots = ReadFieldRaw<void*>(animator, apiSkins.offCustomisationSlots);
         void* intendedEmpty = ReadFieldRaw<void*>(animator, apiSkins.offIntendedEmpty);
         void* ruleEmpty = ReadFieldRaw<void*>(animator, apiSkins.offRuleEmpty);
@@ -171,8 +175,15 @@ void FlushCoalescedSetCustomisation(void* animator) noexcept {
             loggedCoalescing = true;
             Log("skin_coalesce=active");
         }
+        return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
     }
+}
+
+void FlushCoalescedSetCustomisation(void* animator) noexcept {
+    if (TrySetCustomisation(animator)) CountSkinActivity(skinActivity.rebuilt);
+    else CountSkinActivity(skinActivity.failed);
 }
 
 int SessionFromAnimated(void* animated) noexcept {
@@ -222,6 +233,7 @@ bool EnqueueDeferredSkin(int slot, void* animated) {
     if (auto it = index.find(animated); it != index.end()) {
         void* destTarget = it->second ? viewApi.target(it->second) : nullptr;
         if (destTarget == animated) {
+            CountSkinActivity(skinActivity.deduplicated);
             return true;
         }
         // Previous object at this address was collected; drop stale index entry.
@@ -236,6 +248,7 @@ bool EnqueueDeferredSkin(int slot, void* animated) {
     if (!handle) return false;
     index[animated] = handle;
     file.push_back({handle, animated});
+    CountSkinActivity(skinActivity.queued);
     if (!loggedDeferral) {
         loggedDeferral = true;
         Log("skin_deferral=active");
@@ -243,27 +256,29 @@ bool EnqueueDeferredSkin(int slot, void* animated) {
     return true;
 }
 
-void ExecuteDeferredSkin(int slot, void* animated) noexcept {
-    if (!animated || !fnAnimatedBipz || !apiSkins.deferralReady || !viewApiReady || !viewApi.isAlive) return;
+bool ExecuteDeferredSkin(int slot, void* animated) noexcept {
+    if (!animated || !fnAnimatedBipz || !apiSkins.deferralReady || !viewApiReady || !viewApi.isAlive) return false;
     __try {
         void* anim = ReadFieldRaw<void*>(animated, apiSkins.offAnimatedAnimator);
         void* look = ReadFieldRaw<void*>(animated, apiSkins.offAnimatedLook);
-        if (!anim || !look || !UnityNativePointer(anim) || !viewApi.isAlive(anim, nullptr)) return;
-        if (!worldApiReady || !worldApi.componentGameObject || !worldApi.getObjectLayer) return;
+        if (!anim || !look || !UnityNativePointer(anim) || !viewApi.isAlive(anim, nullptr)) return false;
+        if (!worldApiReady || !worldApi.componentGameObject || !worldApi.getObjectLayer) return false;
         void* go = worldApi.componentGameObject(anim, nullptr);
-        if (!go || !UnityNativePointer(go)) return;
+        if (!go || !UnityNativePointer(go)) return false;
         const int byLayer = SessionFromLayer(worldApi.getObjectLayer(go, nullptr));
         const bool sameSession = (byLayer == slot)
             || (!IsSecondarySession(byLayer) && worldApi.objectScene
                 && SessionFromScene(worldApi.objectScene(go, nullptr)) == slot);
-        if (!sameSession) return;
+        if (!sameSession) return false;
         const auto context = EnterVisualContext(slot);
         __try {
             fnAnimatedBipz(animated, animatedBipzMethod);
         } __finally {
             LeaveVisualContext(context);
         }
+        return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
     }
 }
 
@@ -292,8 +307,12 @@ std::size_t DrainSessionSkins(int slot, std::uint64_t frameStart, std::uint64_t 
         // Account for every popped entry (including expired weak handles) so budget checks stay bounded.
         ++sessionProcessed;
         ++frameProcessed;
-        if (!animated) continue;
-        ExecuteDeferredSkin(slot, animated);
+        if (!animated) {
+            if (current) CountSkinActivity(skinActivity.skipped);
+            continue;
+        }
+        if (ExecuteDeferredSkin(slot, animated)) CountSkinActivity(skinActivity.applied);
+        else CountSkinActivity(skinActivity.skipped);
         if (skinGenerations[slot] != generation) {
             return sessionProcessed;
         }
@@ -434,9 +453,12 @@ void HandleApplyAnimatedSkins(void* animated, const void* original, const void* 
             }
             // This immediate rebuild supersedes any queued one. The deque still
             // owns the weak handle until it is popped, compacted or released.
-            if (!pendingSkinIndex[slot].empty()) pendingSkinIndex[slot].erase(animated);
+            if (!pendingSkinIndex[slot].empty() && pendingSkinIndex[slot].erase(animated)) {
+                CountSkinActivity(skinActivity.superseded);
+            }
         }
     }
+    CountSkinActivity(skinActivity.immediate);
     fn(animated, methodInfo);
 }
 
@@ -474,6 +496,7 @@ void HandleAddAnimator2DSkin(void* animator, void* skinAsset, const void* origin
     if (void* previous = coalesceState.RecordSuppressed(animator)) {
         FlushCoalescedSetCustomisation(previous);
     }
+    CountSkinActivity(skinActivity.suppressed);
     CallBhyvWithoutCivi(animator, skinAsset, fn, methodInfo, renderer);
 }
 

@@ -4,6 +4,7 @@
 #include "sessions/session_state.h"
 #include "sessions/ui_state.h"
 #include "world/map_state.h"
+#include "world/skin_deferral.h"
 #include "world/deferred_cleanup.h"
 #include "world/world_state.h"
 #include "test_check.h"
@@ -385,6 +386,7 @@ void VerifyPreloadMapCacheRelease() {
         int gcCollectCalls = 0;
         int unloadUnusedCalls = 0;
         int gcCallsBeforeFirstUnload = -1;
+        int displayedMapReads = 0;
     };
     static Sim* sim = nullptr;
     Sim state{};
@@ -438,8 +440,10 @@ void VerifyPreloadMapCacheRelease() {
     api.fieldGetValue = [](void* obj, void* field, void* out) {
         const auto& t = sim->tokens;
         if (field == &t.tuField) *static_cast<void**>(out) = &static_cast<FakeUe*>(obj)->tu;
-        else if (field == &t.ttField) *static_cast<void**>(out) = &static_cast<FakeUe*>(obj)->tt;
-        else if (field == &t.stagingField) *static_cast<void**>(out) = &static_cast<FakeTu*>(obj)->staging;
+        else if (field == &t.ttField) {
+            ++sim->displayedMapReads;
+            *static_cast<void**>(out) = &static_cast<FakeUe*>(obj)->tt;
+        } else if (field == &t.stagingField) *static_cast<void**>(out) = &static_cast<FakeTu*>(obj)->staging;
         else if (field == &t.mapIdTuField) *static_cast<std::int64_t*>(out) = static_cast<FakeTu*>(obj)->mapId;
         else if (field == &t.mapIdTtField) *static_cast<std::int64_t*>(out) = static_cast<FakeTt*>(obj)->mapId;
         else if (field == &t.outerEntriesField) {
@@ -649,13 +653,23 @@ void VerifyPreloadMapCacheRelease() {
     state.ues[1] = {{1002, {0}}, {1002}};
     state.d1Dict.entries = {{1, &s1001}, {1, &s1002}, {1, &s1003}, {1, &s1004}};
     state.d0Dict.entries = {{1, &s1005}};
+    // Any scene walk fails in this fixture. Empty sweeps must not need one,
+    // even with animation metadata available and a large prior inventory.
+    CHECK(deferredAnimatedAssets.empty());
+    mapApi.animator2DType = &state.tokens;
+    liveAnimatedAssets.assign(8192, &state.tokens);
+    animatedAssetsCacheFrame = 123;
     nextCloseAssetCleanupMs = 0;
     PurgeAssetsAfterSessionClose();
+    CHECK(animatedAssetsCacheFrame == -1 && liveAnimatedAssets.empty() && !liveAnimatedAssets.capacity());
     CHECK(state.releasedCalls.size() == 4);
     CHECK(state.d1Dict.entries[1].hashCode >= 0); // Session 1 still displays map 1002.
     CHECK(state.d1Dict.entries[0].hashCode < 0 && state.d1Dict.entries[2].hashCode < 0 && state.d1Dict.entries[3].hashCode < 0);
     CHECK(state.d0Dict.entries[0].hashCode < 0);
     CHECK(nextCloseAssetCleanupMs != 0 && state.unloadUnusedCalls == 0);
+    CHECK(deferredUuMaps.empty() && deferredMapTextures.empty());
+    CHECK(state.displayedMapReads > 0);
+    state.displayedMapReads = 0;
     const ULONGLONG deadline = nextCloseAssetCleanupMs;
     CHECK(!PurgeUnusedAssetsIfDue(deadline - 1) && state.unloadUnusedCalls == 0);
     CHECK(PurgeUnusedAssetsIfDue(deadline) && state.unloadUnusedCalls == 1 && uuUnloadLogs == 1);
@@ -679,6 +693,7 @@ void VerifyPreloadMapCacheRelease() {
           && state.unloadUnusedCalls == 2 && uuPeriodicUnloadLogs == 1);
     CHECK(!PurgeUnusedAssetsPeriodicallyIfDue(deadline + 630'000 + 599'999)
           && state.unloadUnusedCalls == 2);
+    CHECK(state.displayedMapReads == 0);
     nextPeriodicAssetCleanupMs = 0;
     sessionRenders[0].mapOwner = closedHandle0;
     sessionRenders[2].mapOwner = closedHandle2;
@@ -773,12 +788,19 @@ void VerifyReport(bool enabled) {
     worlds[3].lastSecondaryRoots = 6;
     deferredMapTextures.resize(3);
     totalDeferredTexReleased = 4;
+    CHECK(skinActivityEnabled);
+    skinActivity.immediate = 12;
+    CountSequencerRoute(1, 1);
+    CountSequencerRoute(2, 1);
+    CountSequencerRoute(0, 2);
+    CountSequencerRoute(UNKNOWN_SESSION, 0);
     RecordD3D12RenderThreadPerf(100, 25);
     RecordD3D12SkipPerf(true);
     RecordD3D12SkipPerf(false);
     const auto outer = PerfClock();
     const auto inner = PerfClock();
     std::thread worker([outer] {
+        CountSequencerRoute(1, 2);
         AddPerfSection(PerfSection::UiLoad, outer);
         BeginPerfFrame('C', 9, 9, 60, 0);
     });
@@ -788,7 +810,9 @@ void VerifyReport(bool enabled) {
     AddPerfSection(PerfSection::EntPop, inner);
     AddPerfSection(PerfSection::EntPop, outer);
     BeginPerfFrame('B', 5, 2, 120, 1);
+    CHECK(TakeSkinActivity().immediate == 0);
     ShutdownPerf();
+    CHECK(!skinActivityEnabled);
     ShutdownPerf();
     BeginPerfFrame('C', 9, 9, 60, 0);
     CHECK(SetFilePointerEx(file, {}, nullptr, FILE_BEGIN));
@@ -800,7 +824,8 @@ void VerifyReport(bool enabled) {
     const std::string_view text(bytes.data(), read);
     for (const char* marker : {"PERF_INIT ", "fixture_revision", "PERF_SPIKE wins=5 focus=B ",
                                "PERF_WIN wins=5 vis=2 focus=B trames=1 ", "target=120 vsync=1 RAM_MB(",
-                               "D3D12_RT(n=1 skip=2 ", "gpu_busy=1 ", "MEM_DIAG ", "d0freed=0)", "excess=0)",
+                               "D3D12_RT(n=1 skip=2 ", "gpu_busy=1 ", "SKINS immediate=12 queued=0 ",
+                               "SEQUENCER matched=2 host_fallback=1 unknown=1 changed_view=1", "MEM_DIAG ", "d0freed=0)", "excess=0)",
                                "tex=(def=3 freed=4) roots=17",
                                "MEM_HEAP addr=(res2h=-1 opCache=-1 instOps=-1 scenes=-1 defCb=-1) ent_wait=0 static=(n=0 sum=0 top=) resTypes="}) {
         const auto first = text.find(marker);

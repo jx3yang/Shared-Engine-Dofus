@@ -544,9 +544,15 @@ void SyncSceneLayers(int firstReadyScene) {
     if (!IsSecondaryWorldActive()) return;
     const ULONGLONG nowTick = GetTickCount64();
     const bool firstReadyPass = IsSecondarySession(firstReadyScene);
+    static SceneSweepSchedule<MAX_SESSIONS> schedule;
+    std::array<bool, MAX_SESSIONS> due{};
+    if (!firstReadyPass && !HasLayerSweepWork(worlds, sessionRenders, nowTick, IsSceneAvailable)) {
+        // Preserve the once-per-frame gate even if another camera enters later.
+        schedule.Select(worldApi.frameCount(), due);
+        return;
+    }
     bool fullScanRan = false;
     int knownCameraCount = 1;
-    std::array<bool, MAX_SESSIONS> due{};
     for (int s = 1; s < MAX_SESSIONS; ++s) {
         auto& m = worlds[s];
         const auto& scene = sessionRenders[s];
@@ -568,7 +574,6 @@ void SyncSceneLayers(int firstReadyScene) {
         due[0] = (primary.layerSweepScene != primary.scene || nowTick >= primary.nextLayerSweep)
             && IsSceneAvailable(primary.scene);
     }
-    static SceneSweepSchedule<MAX_SESSIONS> schedule;
     const int periodicScene = schedule.Select(worldApi.frameCount(), due);
     if (IsValidSession(periodicScene)) {
         if (periodicScene > 0 && sessionRenders[periodicScene].nextLayerRoot == 0) {

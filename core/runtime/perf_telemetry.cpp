@@ -1,4 +1,5 @@
 #include "world/map_state.h"
+#include "world/skin_deferral.h"
 #include "host/host_hooks.h"
 #include "log_files.h"
 #include "perf_telemetry.h"
@@ -58,6 +59,9 @@ struct PerfState {
     SpikeBudget spikes{};
     ManagedDrop largestDrop{};
     RetentionSampler retention;
+    struct {
+        unsigned matched{}, hostFallback{}, unknown{}, changedView{};
+    } routes{};
     std::uint32_t totalSwitches = 0;
     std::uint32_t maxSwitchesPerFrame = 0;
     FrameTimes frameTimes;
@@ -132,7 +136,8 @@ void WritePerfLine(const char* lineBuf) {
 
 std::uint64_t TicksEnUs(std::uint64_t ticks);
 
-#ifdef _WIN64
+#if defined(_WIN64) && !defined(SHARED_PROFILE_BUILD)
+constexpr int StallSampling = 1;
 std::size_t CaptureMainThreadStack(std::uint64_t expectedSeq, std::uintptr_t* outFrames, std::size_t maxFrames) noexcept {
     if (!perf.samplerMainThread || !outFrames || maxFrames == 0) return 0;
     const DWORD susp = SuspendThread(perf.samplerMainThread);
@@ -230,6 +235,7 @@ void StopStallSampler() noexcept {
     perf.samplerFrameSeq.store(0, std::memory_order_release);
 }
 #else
+constexpr int StallSampling = 0;
 void StartStallSampler() noexcept {}
 void StopStallSampler() noexcept {}
 #endif
@@ -405,6 +411,20 @@ void EmitWindowReport(std::uint64_t nowTick, int targetFrameRate, int vsync) {
         perf.syncsByOrigin[static_cast<std::size_t>(LayerSyncOrigin::Timer500ms)]);
     sample.Append(lineBuf);
 
+    _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
+        "  SEQUENCER matched=%u host_fallback=%u unknown=%u changed_view=%u",
+        perf.routes.matched, perf.routes.hostFallback, perf.routes.unknown, perf.routes.changedView);
+    sample.Append(lineBuf);
+    perf.routes = {};
+
+    const auto skins = TakeSkinActivity();
+    _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
+        "  SKINS immediate=%u queued=%u deduplicated=%u superseded=%u applied=%u skipped=%u "
+        "suppressed=%u rebuilt=%u failed=%u",
+        skins.immediate, skins.queued, skins.deduplicated, skins.superseded,
+        skins.applied, skins.skipped, skins.suppressed, skins.rebuilt, skins.failed);
+    sample.Append(lineBuf);
+
     FormatAssetMemoryDiagnostic(lineBuf, sizeof(lineBuf));
     if (lineBuf[0] != '\0') sample.Append(lineBuf);
     const auto seconds = static_cast<std::uint32_t>((nowTick - perf.firstFrameTicks) / perf.perfFreq);
@@ -485,9 +505,9 @@ void InitializePerf() {
         ? static_cast<double>(perf.gcHeapSize()) / (1024.0 * 1024.0) : 0.0;
     char header[320]{};
     _snprintf_s(header, sizeof(header), _TRUNCATE,
-        "PERF_INIT version=v39-gc-tune seuil_pic_ms=28 fenetre_s=5 layer_slicing=1 stall_sampler=1 gc_inc=%d gc_slice_ns=%lld "
+        "PERF_INIT version=v39-gc-tune seuil_pic_ms=28 fenetre_s=5 layer_slicing=1 stall_sampler=%d gc_inc=%d gc_slice_ns=%lld "
         "gc_div=%s gc_entire=%s gc_init=%s gc_boot_mb=%.0f",
-        perf.gcIsIncremental ? (perf.gcIsIncremental() ? 1 : 0) : -1,
+        StallSampling, perf.gcIsIncremental ? (perf.gcIsIncremental() ? 1 : 0) : -1,
         perf.gcMaxSliceNs ? static_cast<long long>(perf.gcMaxSliceNs()) : -1LL,
         gcDiv, gcEntire, gcInit, gcHeapBootMb);
     WritePerfLine(header);
@@ -497,6 +517,7 @@ void InitializePerf() {
 
 void ShutdownPerf() {
     perf.active.store(false, std::memory_order_release);
+    EnableSkinActivity(false);
     StopStallSampler();
     if (perf.file != INVALID_HANDLE_VALUE) {
         CloseHandle(perf.file);
@@ -530,6 +551,7 @@ void BeginPerfFrame(char focusLetter, int windowCount, int visibleCount, int tar
         perf.waitGap.BeginFrame(nowTick);
         perf.lastCpu100ns = CpuTime100ns(false);
         if (perf.gcUsedSize) perf.lastGcUsed = perf.gcUsedSize();
+        EnableSkinActivity(true);
         StartStallSampler();
         return;
     }
@@ -650,6 +672,18 @@ void RecordSlowPerfOperation(const char* phase, int session, const char* detail,
         phase ? phase : "?", sessChar, static_cast<double>(elapsedUs) / 1000.0,
         sinceBootMs, (detail && detail[0]) ? detail : "?");
     WritePerfLine(lineBuf);
+}
+
+void CountSequencerRoute(int resolved, int current) noexcept {
+    if (!frameThread || !perf.active.load(std::memory_order_relaxed)) return;
+    if (IsSecondarySession(resolved)) {
+        ++perf.routes.matched;
+        if (IsSecondarySession(current) && current != resolved) ++perf.routes.changedView;
+    } else if (resolved == 0) {
+        ++perf.routes.hostFallback;
+    } else {
+        ++perf.routes.unknown;
+    }
 }
 
 void CountPerfSwitch(SwitchOrigin origin) {

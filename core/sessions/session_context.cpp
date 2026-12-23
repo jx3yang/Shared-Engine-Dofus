@@ -76,8 +76,9 @@ PreviousVisualContext EnterVisualContext(int requested, SwitchOrigin origin) {
     const int currVal = IsSecondarySession(visualSession) ? visualSession : 0;
     const int destTarget = IsSecondarySession(requested) ? requested : 0;
     if (destTarget != currVal) {
-        CountPerfSwitch(origin);
-        const std::uint64_t tTot = PerfClock();
+        const bool profile = IsPerfEnabled();
+        if (profile) CountPerfSwitch(origin);
+        const std::uint64_t tTot = profile ? PerfClock() : 0;
         const std::uint64_t tFab = tTot;
         SwitchVisualLayers(destTarget);
         SyncOptionMirrors(destTarget);
@@ -104,7 +105,7 @@ PreviousVisualContext EnterVisualContext(int requested, SwitchOrigin origin) {
             prevVal.switchedStaticMap = true;
             SwitchStaticMapState(destTarget);
         }
-        AddPerfSection(PerfSection::FactorySwitch, tFab);
+        if (profile) AddPerfSection(PerfSection::FactorySwitch, tFab);
 
         if (IsSecondarySession(destTarget) && !genericStaticsRefs[destTarget] && genericStaticsApiReady
             && bootstraps[destTarget].stateObj != BootstrapState::Stopped) {
@@ -113,22 +114,22 @@ PreviousVisualContext EnterVisualContext(int requested, SwitchOrigin origin) {
         if (genericStaticsRefs[0]) {
             const int targetStatics = genericStaticsRefs[destTarget] ? destTarget : 0;
             if (targetStatics != activeGenericStaticsSession) {
-                const std::uint64_t tStat = PerfClock();
+                const std::uint64_t tStat = profile ? PerfClock() : 0;
                 prevVal.previousGenericStatics = activeGenericStaticsSession;
                 prevVal.switchedGenericStatics = true;
                 SwitchGenericStatics(targetStatics);
-                AddPerfSection(PerfSection::StaticsSwitch, tStat);
+                if (profile) AddPerfSection(PerfSection::StaticsSwitch, tStat);
             }
         }
 
         if (entityFactories[0].references) {
             const int targetFactory = (destTarget == 0 || (factoryInitialized[destTarget] && entityFactories[destTarget].references)) ? destTarget : 0;
             if (targetFactory != activeEntityFactorySession) {
-                const std::uint64_t tFab2 = PerfClock();
+                const std::uint64_t tFab2 = profile ? PerfClock() : 0;
                 prevVal.previousFactory = activeEntityFactorySession;
                 prevVal.switchedFactory = true;
                 SwitchEntityFactory(targetFactory);
-                AddPerfSection(PerfSection::FactorySwitch, tFab2);
+                if (profile) AddPerfSection(PerfSection::FactorySwitch, tFab2);
             }
         }
 
@@ -136,24 +137,24 @@ PreviousVisualContext EnterVisualContext(int requested, SwitchOrigin origin) {
             void* mouseS = (IsSecondarySession(destTarget) && secondaryKeyboards[destTarget].mouse)
                 ? viewApi.target(secondaryKeyboards[destTarget].mouse) : nullptr;
             if (mouseS) {
-                const std::uint64_t tSou = PerfClock();
+                const std::uint64_t tSou = profile ? PerfClock() : 0;
                 prevVal.previousDevices = ReadCurrentDevices();
                 prevVal.switchedMouse = true;
                 if (currVal == 0) {
                     outOfContextDevices = prevVal.previousDevices;
                 }
                 SetCurrentDevices({mouseS, mouseS});
-                AddPerfSection(PerfSection::MouseSwitch, tSou);
+                if (profile) AddPerfSection(PerfSection::MouseSwitch, tSou);
             } else if (IsSecondarySession(currVal)
                        && (outOfContextDevices.mouse || outOfContextDevices.pointer)) {
-                const std::uint64_t tSou = PerfClock();
+                const std::uint64_t tSou = profile ? PerfClock() : 0;
                 prevVal.previousDevices = ReadCurrentDevices();
                 prevVal.switchedMouse = true;
                 SetCurrentDevices(outOfContextDevices);
-                AddPerfSection(PerfSection::MouseSwitch, tSou);
+                if (profile) AddPerfSection(PerfSection::MouseSwitch, tSou);
             }
         }
-        AddPerfSection(PerfSection::TotalSwitch, tTot);
+        if (profile) AddPerfSection(PerfSection::TotalSwitch, tTot);
     }
     visualSession = requested;
     return prevVal;
@@ -168,44 +169,45 @@ void LeaveVisualContext(const PreviousVisualContext& prevVal) {
     const bool switchedLayers = ActiveLayerSlot() != prevVal.sessionLayers;
     const bool actualSwitch = prevVal.switchedFactory || prevVal.switchedGenericStatics
         || prevVal.switchedStaticMap || prevVal.switchedConverters || switchedLayers || prevVal.switchedMouse;
-    const std::uint64_t tTot = actualSwitch ? PerfClock() : 0;
+    const bool profile = actualSwitch && IsPerfEnabled();
+    const std::uint64_t tTot = profile ? PerfClock() : 0;
     if (prevVal.switchedFactory && entityFactories[0].references && IsValidSession(prevVal.previousFactory)
         && entityFactories[prevVal.previousFactory].references) {
-        const std::uint64_t t0 = PerfClock();
+        const std::uint64_t t0 = profile ? PerfClock() : 0;
         SwitchEntityFactory(prevVal.previousFactory);
-        AddPerfSection(PerfSection::FactorySwitch, t0);
+        if (profile) AddPerfSection(PerfSection::FactorySwitch, t0);
     }
     if (prevVal.switchedGenericStatics && genericStaticsRefs[0] && IsValidSession(prevVal.previousGenericStatics)
         && genericStaticsRefs[prevVal.previousGenericStatics]) {
-        const std::uint64_t t0 = PerfClock();
+        const std::uint64_t t0 = profile ? PerfClock() : 0;
         SwitchGenericStatics(prevVal.previousGenericStatics);
-        AddPerfSection(PerfSection::StaticsSwitch, t0);
+        if (profile) AddPerfSection(PerfSection::StaticsSwitch, t0);
     }
     if (prevVal.switchedStaticMap && sessionTileParents) {
-        const std::uint64_t t0 = PerfClock();
+        const std::uint64_t t0 = profile ? PerfClock() : 0;
         SwitchStaticMapState(prevVal.previousStaticMap);
-        AddPerfSection(PerfSection::FactorySwitch, t0);
+        if (profile) AddPerfSection(PerfSection::FactorySwitch, t0);
     }
     if (prevVal.switchedConverters && actorConverters[0] && IsValidSession(prevVal.previousConverters)
         && actorConverters[prevVal.previousConverters]) {
-        const std::uint64_t t0 = PerfClock();
+        const std::uint64_t t0 = profile ? PerfClock() : 0;
         SwitchActorConverters(prevVal.previousConverters);
-        AddPerfSection(PerfSection::FactorySwitch, t0);
+        if (profile) AddPerfSection(PerfSection::FactorySwitch, t0);
     }
     if (switchedLayers) {
-        const std::uint64_t t0 = PerfClock();
+        const std::uint64_t t0 = profile ? PerfClock() : 0;
         SwitchVisualLayers(prevVal.sessionLayers);
-        AddPerfSection(PerfSection::FactorySwitch, t0);
+        if (profile) AddPerfSection(PerfSection::FactorySwitch, t0);
     }
     const int targetOptions = IsSecondarySession(prevVal.session) ? prevVal.session : 0;
     if (optionMirrorsSynced && activeOptionMirrors != targetOptions) {
         SyncOptionMirrors(targetOptions);
     }
     if (prevVal.switchedMouse) {
-        const std::uint64_t t0 = PerfClock();
+        const std::uint64_t t0 = profile ? PerfClock() : 0;
         SetCurrentDevices(prevVal.previousDevices);
         outOfContextDevices = prevVal.physicalDevices;
-        AddPerfSection(PerfSection::MouseSwitch, t0);
+        if (profile) AddPerfSection(PerfSection::MouseSwitch, t0);
     }
     if (tTot) AddPerfSection(PerfSection::TotalSwitch, tTot);
     visualSession = prevVal.session;
@@ -628,6 +630,7 @@ void HandleGphSequencerStateMachine(void* stateMachine, const void* original, co
             session = 0;
         }
     }
+    CountSequencerRoute(session, visualSession);
     const auto prevVal = EnterVisualContext(session);
     __try {
         if (IsSecondarySession(session) && !secondaryGphSequencerObserved) {
