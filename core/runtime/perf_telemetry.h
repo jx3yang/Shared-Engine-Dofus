@@ -72,6 +72,8 @@ void BeginPerfFrame(char focusLetter, int windowCount, int visibleCount, int tar
 void AddPerfSection(PerfSection section, std::uint64_t frameStartTicks);
 void RecordSlowPerfOperation(const char* phase, int session, const char* detail,
                             std::uint64_t frameStartTicks, std::uint32_t thresholdMs = 15);
+enum class CombatEvent { Placement, UnresolvedPlacement, SpellEffect, FactoryRepair };
+void CountCombatEvent(CombatEvent event) noexcept;
 void CountSequencerRoute(int resolved, int current) noexcept;
 void CountPerfSwitch(SwitchOrigin origin);
 void CountPerfLayerSync(LayerSyncOrigin origin);

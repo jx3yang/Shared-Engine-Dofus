@@ -61,6 +61,7 @@ struct PerfState {
     RetentionSampler retention;
     struct {
         unsigned matched{}, hostFallback{}, unknown{}, changedView{};
+        unsigned placement{}, unresolvedPlacement{}, spellEffects{}, factoryRepairs{}, hostFromView{};
     } routes{};
     std::uint32_t totalSwitches = 0;
     std::uint32_t maxSwitchesPerFrame = 0;
@@ -415,6 +416,11 @@ void EmitWindowReport(std::uint64_t nowTick, int targetFrameRate, int vsync) {
         "  SEQUENCER matched=%u host_fallback=%u unknown=%u changed_view=%u",
         perf.routes.matched, perf.routes.hostFallback, perf.routes.unknown, perf.routes.changedView);
     sample.Append(lineBuf);
+    _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
+        "  COMBAT placement=%u unresolved_placement=%u spell_effects=%u factory_repairs=%u host_from_view=%u",
+        perf.routes.placement, perf.routes.unresolvedPlacement, perf.routes.spellEffects,
+        perf.routes.factoryRepairs, perf.routes.hostFromView);
+    sample.Append(lineBuf);
     perf.routes = {};
 
     const auto skins = TakeSkinActivity();
@@ -674,6 +680,16 @@ void RecordSlowPerfOperation(const char* phase, int session, const char* detail,
     WritePerfLine(lineBuf);
 }
 
+void CountCombatEvent(CombatEvent event) noexcept {
+    if (!frameThread || !perf.active.load(std::memory_order_relaxed)) return;
+    switch (event) {
+    case CombatEvent::Placement: ++perf.routes.placement; break;
+    case CombatEvent::UnresolvedPlacement: ++perf.routes.unresolvedPlacement; break;
+    case CombatEvent::SpellEffect: ++perf.routes.spellEffects; break;
+    case CombatEvent::FactoryRepair: ++perf.routes.factoryRepairs; break;
+    }
+}
+
 void CountSequencerRoute(int resolved, int current) noexcept {
     if (!frameThread || !perf.active.load(std::memory_order_relaxed)) return;
     if (IsSecondarySession(resolved)) {
@@ -681,6 +697,7 @@ void CountSequencerRoute(int resolved, int current) noexcept {
         if (IsSecondarySession(current) && current != resolved) ++perf.routes.changedView;
     } else if (resolved == 0) {
         ++perf.routes.hostFallback;
+        if (IsSecondarySession(current)) ++perf.routes.hostFromView;
     } else {
         ++perf.routes.unknown;
     }

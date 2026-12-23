@@ -28,6 +28,15 @@ class SummaryTests(unittest.TestCase):
         self.assertNotIn("skins", b)
         self.assertEqual((b["visible"], b["peak_private_mb"]), (2, 250))
 
+    def test_combat_counters_keep_time_and_support_older_logs(self):
+        counts = "  COMBAT placement=1 unresolved_placement=0 spell_effects=4 factory_repairs=2 host_from_view=0"
+        newer = WINDOW.replace("elapsed_ms=5000", "elapsed_ms=10000")
+        row, = summarize([WINDOW, counts, newer, counts, WINDOW, "  COMBAT placement=8"])
+        self.assertEqual(row["combat"]["factory_repairs"], 4)
+        self.assertEqual(row["combat"]["samples"], 2)
+        self.assertEqual([event["end_ms"] for event in row["combat_activity"]], [5000, 10000])
+        self.assertNotIn("combat", summarize([WINDOW])[0])
+
     def test_missing_metrics_and_incomplete_windows(self):
         self.assertEqual(summarize(["PERF_INIT", SKINS, "PERF_WIN wins=1"]), [])
         row, = summarize([WINDOW.replace("priv=250", "priv=-1").replace("9.0%", "-1.0%"),

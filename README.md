@@ -38,6 +38,10 @@ Après une session, lancez `python -m scripts.perf_summary "<dossier du jeu>/sha
 
 Les compteurs `SKINS` suivent les mises à jour différées et les reconstructions du rendu personnalisé. Les compteurs `SEQUENCER` indiquent comment le moteur a choisi la session pour les séquences de combat. Un retour au contexte hôte peut être légitime. Ces compteurs ne donnent ni l’identité du joueur ni le nom de l’animation affichée.
 
+Le résumé `combat_activity` conserve les intervalles où au moins un compteur `COMBAT` a progressé. `end_ms` indique la fin de l’intervalle depuis le début des mesures. `placement` et `unresolved_placement` dénombrent les reprises du traitement du placement avec ou sans session identifiée. `spell_effects` compte les créations d’effets demandées, même si un seul sort en déclenche plusieurs. Ces mesures ne signalent pas la fin d’un sort ou d’un tour.
+
+`factory_repairs` compte les corrections de contexte lors d’un appel de combat imbriqué. `host_from_view` indique combien de séquences sont revenues au contexte hôte depuis une vue secondaire faute de correspondance. Les changements de contexte du séquenceur sont désormais inclus dans `cbt`. Il faut en tenir compte pour comparer les anciens journaux.
+
 ## Partager un retour
 
 Un résultat stable après deux heures nous aide autant qu’un plantage reproductible. Dans une issue GitHub, précisez les versions de Windows, de DOFUS et de Shared Engine, le processeur, la carte graphique, la mémoire vive et le nombre d’écrans.

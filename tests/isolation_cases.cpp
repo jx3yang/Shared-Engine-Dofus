@@ -3,6 +3,7 @@
 #include "sessions/session_state.h"
 #include "sessions/ui_state.h"
 #include "world/world_state.h"
+#include "world/map_state.h"
 #include "test_check.h"
 
 #include <deque>
@@ -267,6 +268,49 @@ void CheckFactoryLifetime() {
     CHECK(PrepareEntityFactory(otherSlot));
     SwitchEntityFactory(otherSlot);
     CHECK(!fields[0] && fields[5] != queue && bounds[0] == INT32_MAX);
+    // An entity-specific callback can borrow another factory without changing
+    // the visual session. Nested combat callbacks still have an explicit owner.
+    static int bus;
+    static void* service = &bus;
+    static void* receiver = &service;
+    struct StateMachine { void* padding[2]; void* owner; } task{{}, &receiver};
+    mapApiReady = uiApiReady = true;
+    worlds[1].created = true;
+    bootstraps[1].stateObj = BootstrapState::Running;
+    SessionOptionsFor(1)->bus = &bus;
+    api.objectGetClass = [](void* obj) { return obj; };
+    mapApi.networkPlacementClass = &receiver;
+    mapApi.placementServiceClass = &service;
+    visualSession = 1;
+    factoryInitialized[1] = true;
+    static int callbacks{};
+    const auto verifyOwner = +[](void*, const void*) {
+        ++callbacks;
+        CHECK(visualSession == 1);
+        CHECK(activeEntityFactorySession == 1);
+        CHECK(bounds[0] == -3 && bounds[1] == 10);
+    };
+    auto callback = reinterpret_cast<const void*>(verifyOwner);
+    HandleCombatStateMachine(&task, SessionCall::CombatPlacementStateMachine, callback, nullptr);
+    CHECK(callbacks == 1 && activeEntityFactorySession == otherSlot && !fields[0]);
+    secondaryGphServices[1] = &receiver;
+    HandleGphSequencerStateMachine(&task, callback, nullptr);
+    CHECK(callbacks == 2 && activeEntityFactorySession == otherSlot && !fields[0]);
+
+    // No guessed owner for uninitialized factories or unrelated nested work.
+    factoryInitialized[1] = false;
+    const auto unready = EnterVisualContext(1, SwitchOrigin::Combat);
+    CHECK(activeEntityFactorySession == otherSlot);
+    LeaveVisualContext(unready);
+    factoryInitialized[1] = true;
+    const auto unrelated = EnterVisualContext(1);
+    CHECK(activeEntityFactorySession == otherSlot);
+    LeaveVisualContext(unrelated);
+    secondaryGphServices[1] = nullptr;
+    visualSession = UNKNOWN_SESSION;
+    worlds[1].created = false;
+    SessionOptionsFor(1)->bus = nullptr;
+    mapApiReady = uiApiReady = false;
     SwitchEntityFactory(1);
     CHECK(fields[0] == &child && fields[5] == queue && bounds[0] == -3 && bounds[1] == 10);
 

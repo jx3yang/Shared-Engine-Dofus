@@ -69,6 +69,17 @@ PreviousVisualContext EnterVisualContext(int requested, SwitchOrigin origin) {
                                   activeGenericStaticsSession, {}, outOfContextDevices};
     if (!IsValidSession(requested)) return prevVal;
     if (requested == visualSession) {
+        // HandleWithEntityFactory can temporarily borrow another view's factory
+        // without switching visualSession. A nested combat callback has resolved
+        // its own owner. Restore the borrowed factory on exit via prevVal.
+        if (origin == SwitchOrigin::Combat && IsSecondarySession(requested)
+            && activeEntityFactorySession != requested && factoryInitialized[requested]
+            && entityFactories[0].references && entityFactories[requested].references
+            && IsValidSession(activeEntityFactorySession) && entityFactories[activeEntityFactorySession].references) {
+            SwitchEntityFactory(requested);
+            prevVal.switchedFactory = true;
+            CountCombatEvent(CombatEvent::FactoryRepair);
+        }
         // The options bridges update chargees directly. Mirror changes in CachedDataService's static flags.
         if (IsSecondarySession(requested)) SyncOptionMirrors(requested);
         return prevVal;
@@ -580,6 +591,9 @@ void HandleCombatStateMachine(void* stateMachine, SessionCall call, const void* 
             session = SessionFromVisualBus(bus);
         }
     }
+    if (call == SessionCall::CombatPlacementStateMachine) {
+        CountCombatEvent(IsValidSession(session) ? CombatEvent::Placement : CombatEvent::UnresolvedPlacement);
+    }
     const auto prevVal = EnterVisualContext(session, SwitchOrigin::Combat);
     __try {
         if (IsSecondarySession(session)) {
@@ -631,7 +645,7 @@ void HandleGphSequencerStateMachine(void* stateMachine, const void* original, co
         }
     }
     CountSequencerRoute(session, visualSession);
-    const auto prevVal = EnterVisualContext(session);
+    const auto prevVal = EnterVisualContext(session, SwitchOrigin::Combat);
     __try {
         if (IsSecondarySession(session) && !secondaryGphSequencerObserved) {
             secondaryGphSequencerObserved = true;
@@ -961,6 +975,7 @@ void HandlePlayerSpawnStateMachineFdn(void* stateMachine, const void* original, 
 
 
 std::uintptr_t HandleSpellEffectEal(void* parameters, void* context, const void* original, const void* methodInfo) {
+    if (GetCurrentThreadId() == mainThread) CountCombatEvent(CombatEvent::SpellEffect);
     // Return the factory's SerialSequencer. It owns the animation and cleanup steps
     // that remove the effect from its cell.
     void* result = reinterpret_cast<void* (*)(void*, void*, const void*)>(original)(parameters, context, methodInfo);

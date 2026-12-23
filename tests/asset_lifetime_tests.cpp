@@ -790,6 +790,10 @@ void VerifyReport(bool enabled) {
     totalDeferredTexReleased = 4;
     CHECK(skinActivityEnabled);
     skinActivity.immediate = 12;
+    CountCombatEvent(CombatEvent::Placement);
+    CountCombatEvent(CombatEvent::SpellEffect);
+    CountCombatEvent(CombatEvent::SpellEffect);
+    CountCombatEvent(CombatEvent::FactoryRepair);
     CountSequencerRoute(1, 1);
     CountSequencerRoute(2, 1);
     CountSequencerRoute(0, 2);
@@ -800,6 +804,7 @@ void VerifyReport(bool enabled) {
     const auto outer = PerfClock();
     const auto inner = PerfClock();
     std::thread worker([outer] {
+        CountCombatEvent(CombatEvent::UnresolvedPlacement);
         CountSequencerRoute(1, 2);
         AddPerfSection(PerfSection::UiLoad, outer);
         BeginPerfFrame('C', 9, 9, 60, 0);
@@ -825,7 +830,9 @@ void VerifyReport(bool enabled) {
     for (const char* marker : {"PERF_INIT ", "fixture_revision", "PERF_SPIKE wins=5 focus=B ",
                                "PERF_WIN wins=5 vis=2 focus=B trames=1 ", "target=120 vsync=1 RAM_MB(",
                                "D3D12_RT(n=1 skip=2 ", "gpu_busy=1 ", "SKINS immediate=12 queued=0 ",
-                               "SEQUENCER matched=2 host_fallback=1 unknown=1 changed_view=1", "MEM_DIAG ", "d0freed=0)", "excess=0)",
+                               "SEQUENCER matched=2 host_fallback=1 unknown=1 changed_view=1",
+                               "COMBAT placement=1 unresolved_placement=0 spell_effects=2 factory_repairs=1 host_from_view=1",
+                               "MEM_DIAG ", "d0freed=0)", "excess=0)",
                                "tex=(def=3 freed=4) roots=17",
                                "MEM_HEAP addr=(res2h=-1 opCache=-1 instOps=-1 scenes=-1 defCb=-1) ent_wait=0 static=(n=0 sum=0 top=) resTypes="}) {
         const auto first = text.find(marker);

@@ -17,6 +17,7 @@ WINDOW = re.compile(
 )
 FIELDS = {
     "SKINS": "immediate queued deduplicated superseded applied skipped suppressed rebuilt failed".split(),
+    "COMBAT": "placement unresolved_placement spell_effects factory_repairs host_from_view".split(),
     "SEQUENCER": "matched host_fallback unknown changed_view".split(),
 }
 
@@ -62,6 +63,11 @@ def summarize(lines: Iterable[str]) -> list[dict]:
         item["skin_failure_windows_end_ms"] = [
             row["elapsed"] for row in rows if row.get("SKINS", {}).get("failed")
         ]
+        if "combat" in item:
+            item["combat_activity"] = [
+                {"end_ms": row["elapsed"], **row["COMBAT"]}
+                for row in rows if any(row.get("COMBAT", {}).values())
+            ]
         result.append(item)
     return result
 
