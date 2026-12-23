@@ -53,6 +53,22 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(row["pose_bg_activity"][0]["holds"], 18)
         self.assertNotIn("pose_fg", summarize([WINDOW])[0])
 
+    def test_pose_trace_pairs_only_continuous_tracks(self):
+        start = "POSE_EVENT kind=return tick=100 slot=2 track=7 before=1 after=1 same=1 action_ticks=16"
+        end = "POSE_EVENT kind=direct tick=154 slot=2 track=7 before=1 after=26 same=0 action_ticks=0"
+        report = "POSE_TRACE recorded=1 dropped=0"
+        row, = summarize([WINDOW, start, report, WINDOW, end, report])
+        self.assertEqual(row["single_returns"][0]["multi_after_ticks"], 54)
+        for gap in ([report.replace("dropped=0", "dropped=1")], [report, WINDOW],
+                    [report, WINDOW.replace("vis=1", "vis=2")]):
+            row = summarize([WINDOW, start, *gap, WINDOW, end, report])[0]
+            self.assertNotIn("multi_after_ticks", row["single_returns"][0])
+        row, = summarize([WINDOW, start, report, WINDOW, end.replace("track=7", "track=8"), report])
+        self.assertNotIn("multi_after_ticks", row["single_returns"][0])
+        row, = summarize([WINDOW, start + " unexpected", report])
+        self.assertEqual(row["pose_events"], [])
+        self.assertNotIn("pose_events", summarize([WINDOW])[0])
+
     def test_missing_metrics_and_incomplete_windows(self):
         self.assertEqual(summarize(["PERF_INIT", SKINS, "PERF_WIN wins=1"]), [])
         row, = summarize([WINDOW.replace("priv=250", "priv=-1").replace("9.0%", "-1.0%"),

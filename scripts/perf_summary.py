@@ -15,8 +15,14 @@ WINDOW = re.compile(
     r"pics\(>28ms=\d+ >50ms=(\d+)\).*?RAM_MB\(ws=\S+ priv=(-?\d+)\).*?"
     r"CPU\(proc=(-?\d+\.\d+)% cores=\S+\) elapsed_ms=(\d+) "
 )
+POSE_EVENT = re.compile(
+    r"kind=(initial|snapshot|direct|return|placement|refresh|path|population) "
+    r"tick=(\d+) slot=(\d+) track=(\d+) before=(\d+) after=(\d+) same=([01]) action_ticks=(\d+)"
+    r"(?: utc=\S+)?"
+)
 POSE_FIELDS = "direct returns single multi unknown still_multi clamps holds".split()
 FIELDS = {
+    "POSE_TRACE": ["recorded", "dropped"],
     "POSE_FG": POSE_FIELDS,
     "POSE_BG": POSE_FIELDS,
     "PLAYBACK": "same changed moving unchanged held".split(),
@@ -29,19 +35,27 @@ FIELDS = {
 def summarize(lines: Iterable[str]) -> list[dict]:
     groups = defaultdict(list)
     sample = None
+    window_index = 0
     for line in lines:
         line = line.strip()
         if line.startswith("PERF_WIN "):
+            window_index += 1
             sample = None
             match = WINDOW.match(line)
             if match:
                 wins, vis, frames, fps, p95, slow, memory, cpu, elapsed = match.groups()
-                sample = dict(frames=int(frames), fps=float(fps), p95=float(p95), slow=int(slow),
+                sample = dict(index=window_index, frames=int(frames), fps=float(fps), p95=float(p95), slow=int(slow),
                               memory=int(memory), cpu=float(cpu), elapsed=int(elapsed))
                 groups[int(wins), int(vis)].append(sample)
         elif sample is not None:
             label, _, values = line.partition(" ")
-            if label in FIELDS:
+            if label == "POSE_EVENT":
+                event = POSE_EVENT.fullmatch(values)
+                if event:
+                    kind, *numbers = event.groups()
+                    fields = ("tick", "slot", "track", "before", "after", "same", "action_ticks")
+                    sample.setdefault("events", []).append(dict(zip(fields, map(int, numbers)), kind=kind))
+            elif label in FIELDS:
                 counts = dict(re.findall(r"\b([a-z_]+)=(\d+)\b", values))
                 if all(key in counts for key in FIELDS[label]):
                     sample[label] = {key: int(counts[key]) for key in FIELDS[label]}
@@ -73,6 +87,38 @@ def summarize(lines: Iterable[str]) -> list[dict]:
                     {"end_ms": row["elapsed"], **row[label]}
                     for row in rows if any(row.get(label, {}).values())
                 ]
+        if "pose_trace" in item:
+            # A live file can end mid-report. Never draw a chain through a
+            # missing event, a visibility-group change or a dropped batch.
+            events = []
+            single_returns = []
+            pending = {}
+            last_index = 0
+            for row in rows:
+                if row["index"] != last_index + 1:
+                    pending.clear()
+                last_index = row["index"]
+                trace = row.get("POSE_TRACE")
+                batch = row.get("events", [])
+                if not trace or len(batch) != trace["recorded"]:
+                    pending.clear()
+                    continue
+                for event in batch:
+                    events.append(dict(event, end_ms=row["elapsed"]))
+                    if not event["track"] or event["kind"] == "snapshot":
+                        continue
+                    key = event["slot"], event["track"]
+                    previous = pending.pop(key, None)
+                    if (previous and event["kind"] == "direct" and event["before"] == 1
+                            and event["after"] > 1 and event["tick"] > previous["tick"]):
+                        previous["multi_after_ticks"] = event["tick"] - previous["tick"]
+                    if event["kind"] == "return" and event["after"] == 1:
+                        pending[key] = dict(events[-1])
+                        single_returns.append(pending[key])
+                if trace["dropped"]:
+                    pending.clear()
+            item["pose_events"] = events
+            item["single_returns"] = single_returns
         result.append(item)
     return result
 

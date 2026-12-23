@@ -5,6 +5,7 @@
 #include "test_check.h"
 #include <cmath>
 #include <iterator>
+#include <string_view>
 #include <limits>
 
 namespace {
@@ -78,6 +79,39 @@ int main() {
         CHECK(observer.background.unknown == 1 && observer.background.direct == 1);
     }
     using namespace shared_engine;
+
+    {
+        LoopObserver trace{};
+        auto observe = [&](unsigned tick, int clip, bool loop, int frames, int actor = 16) {
+            trace.Observe(actor, 1, tick, tick * 0.05f, clip, 0, loop, false, false, true, frames);
+        };
+        observe(1, 11, true, 1);
+        trace.Mark(LoopObserver::Marker::Placement, 1, 1);
+        trace.Mark(LoopObserver::Marker::Placement, 1, 1);
+        trace.Mark(LoopObserver::Marker::Refresh, UNKNOWN_SESSION, 1);
+        observe(2, 11, true, 1);
+        observe(3, 15, false, 0);
+        observe(4, 15, false, 0);
+        observe(5, 11, true, 1);
+        observe(6, 21, true, 30);
+        CHECK(trace.eventCount == 5);
+        CHECK(std::string_view(trace.events[1].kind) == "placement");
+        CHECK(std::string_view(trace.events[2].kind) == "snapshot");
+        const auto& returned = trace.events[3];
+        CHECK(std::string_view(returned.kind) == "return" && returned.actionTicks == 2);
+        CHECK(returned.before == 1 && returned.after == 1 && returned.same);
+        CHECK(trace.events[4].track == returned.track && trace.events[4].after == 30);
+        CHECK(std::string_view(trace.events[4].kind) == "direct");
+        observe(8, 21, true, 30);
+        CHECK(trace.events[5].track != returned.track);
+        // Same bucket, different actor. Both histories must survive.
+        observe(8, 21, true, 30, 8192);
+        observe(9, 21, true, 30);
+        observe(9, 21, true, 30, 8192);
+        CHECK(trace.eventCount == 7 && trace.events[6].track != trace.events[5].track);
+        for (unsigned i = 1; i <= 60; ++i) trace.Mark(LoopObserver::Marker::Refresh, 1, i);
+        CHECK(trace.eventCount == trace.events.size() && trace.dropped == 3);
+    }
 
     constexpr unsigned byCoreCount[] = {0, 0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4, 4};
     for (unsigned cores = 0; cores <= 32; ++cores) {

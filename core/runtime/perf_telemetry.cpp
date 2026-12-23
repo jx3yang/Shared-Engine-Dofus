@@ -395,7 +395,7 @@ void EmitWindowReport(std::uint64_t nowTick, int targetFrameRate, int vsync) {
     sample.Append(lineBuf);
 
     _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
-        "  BASCULES_ORIG comp=%u loc=%u net=%u gzk=%u map=%u cam=%u ui=%u cell=%u cbt=%u aut=%u | "
+        "  BASCULES_ORIG comp=%u loc=%u net=%u gzk=%u map=%u cam=%u ui=%u cell=%u cbt=%u population=%u aut=%u | "
         "SYNC_ORIG sceneAct=%u rac=%u auto=%u vue=%u ent=%u tmr=%u",
         perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::CompositorCycle)],
         perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::LocalEvent)],
@@ -406,6 +406,7 @@ void EmitWindowReport(std::uint64_t nowTick, int targetFrameRate, int vsync) {
         perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::UiPointer)],
         perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::CellSelection)],
         perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::Combat)],
+        perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::EntityPopulation)],
         perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::Other)],
         perf.syncsByOrigin[static_cast<std::size_t>(LayerSyncOrigin::ActiveScene)],
         perf.syncsByOrigin[static_cast<std::size_t>(LayerSyncOrigin::MapRoot)],
@@ -442,6 +443,17 @@ void EmitWindowReport(std::uint64_t nowTick, int targetFrameRate, int vsync) {
     };
     emitPoses("POSE_FG", playback.foreground);
     emitPoses("POSE_BG", playback.background);
+    for (unsigned i = 0; i < playback.eventCount; ++i) {
+        const auto& e = playback.events[i];
+        _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
+            "  POSE_EVENT kind=%s tick=%llu slot=%d track=%u before=%d after=%d same=%u action_ticks=%llu",
+            e.kind, e.tick, e.slot, e.track, e.before, e.after, static_cast<unsigned>(e.same), e.actionTicks);
+        sample.Append(lineBuf);
+    }
+    _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
+        "  POSE_TRACE recorded=%u dropped=%u", playback.eventCount, playback.dropped);
+    sample.Append(lineBuf);
+    playback.eventCount = playback.dropped = 0;
 #endif
     const auto skins = TakeSkinActivity();
     _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,

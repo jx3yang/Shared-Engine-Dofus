@@ -1,3 +1,6 @@
+#ifdef SHARED_PROFILE_BUILD
+#include "world/loop_observer.h"
+#endif
 #include "options_state.h"
 #include "session_state.h"
 #include "ui_state.h"
@@ -70,9 +73,10 @@ PreviousVisualContext EnterVisualContext(int requested, SwitchOrigin origin) {
     if (!IsValidSession(requested)) return prevVal;
     if (requested == visualSession) {
         // HandleWithEntityFactory can temporarily borrow another view's factory
-        // without switching visualSession. A nested combat callback has resolved
+        // without switching visualSession. A nested combat or population task has resolved
         // its own owner. Restore the borrowed factory on exit via prevVal.
-        if (origin == SwitchOrigin::Combat && IsSecondarySession(requested)
+        if ((origin == SwitchOrigin::Combat || origin == SwitchOrigin::EntityPopulation)
+            && IsSecondarySession(requested)
             && activeEntityFactorySession != requested && factoryInitialized[requested]
             && entityFactories[0].references && entityFactories[requested].references
             && IsValidSession(activeEntityFactorySession) && entityFactories[activeEntityFactorySession].references) {
@@ -594,6 +598,14 @@ void HandleCombatStateMachine(void* stateMachine, SessionCall call, const void* 
     if (call == SessionCall::CombatPlacementStateMachine) {
         CountCombatEvent(IsValidSession(session) ? CombatEvent::Placement : CombatEvent::UnresolvedPlacement);
     }
+#ifdef SHARED_PROFILE_BUILD
+    if (IsPerfEnabled()) {
+        if (call == SessionCall::CombatPlacementStateMachine)
+            playback.Mark(LoopObserver::Marker::Placement, session, renderedFrameCount);
+        else if (call == SessionCall::CombatPathStateMachine)
+            playback.Mark(LoopObserver::Marker::Path, session, renderedFrameCount);
+    }
+#endif
     const auto prevVal = EnterVisualContext(session, SwitchOrigin::Combat);
     __try {
         if (IsSecondarySession(session)) {
@@ -800,7 +812,11 @@ void HandleEntityStateMachine(void* stateMachine, SessionCall call, const void* 
     const bool entitySlot = GetCurrentThreadId() == mainThread && entPopDepth == 0;
     const std::uint64_t tEnt = entitySlot ? PerfClock() : 0;
     if (GetCurrentThreadId() == mainThread) ++entPopDepth;
-    const auto prevVal = EnterVisualContext(session);
+#ifdef SHARED_PROFILE_BUILD
+    if (entitySlot && IsPerfEnabled())
+        playback.Mark(LoopObserver::Marker::Population, session, renderedFrameCount);
+#endif
+    const auto prevVal = EnterVisualContext(session, SwitchOrigin::EntityPopulation);
     __try {
         if (IsSecondarySession(session) && !secondaryEntitiesMachineObserved) {
             secondaryEntitiesMachineObserved = true;

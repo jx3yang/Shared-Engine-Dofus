@@ -45,6 +45,7 @@ enum class SwitchOrigin : std::size_t {
     UiPointer,
     CellSelection,
     Combat,
+    EntityPopulation,
     Other,
     Count
 };

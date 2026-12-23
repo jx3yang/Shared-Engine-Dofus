@@ -1,3 +1,6 @@
+#ifdef SHARED_PROFILE_BUILD
+#include "world/loop_observer.h"
+#endif
 #include "ui_state.h"
 #include "detached_ui.h"
 #include "session_state.h"
@@ -719,6 +722,9 @@ void HandleServiceBusStateMachine(void* stateMachine, SessionCall call, const vo
                 }
             }
             if (call == SessionCall::EntityStateUpdateStateMachine && IsSecondarySession(s)) {
+#ifdef SHARED_PROFILE_BUILD
+                if (IsPerfEnabled()) playback.Mark(LoopObserver::Marker::Refresh, s, renderedFrameCount);
+#endif
                 static bool secondaryEntityStateObserved = false;
                 if (!secondaryEntityStateObserved) {
                     secondaryEntityStateObserved = true;

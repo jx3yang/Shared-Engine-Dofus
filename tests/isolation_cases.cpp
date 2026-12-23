@@ -308,6 +308,16 @@ void CheckFactoryLifetime() {
     CHECK(callbacks == 3 && activeEntityFactorySession == otherSlot && !fields[0]);
     viewBindings = savedBindings;
 
+    // Population resumes via either the owner or its service. Both must use
+    // the resolved factory even while an outer callback borrows another one.
+    factory.populationBusField = &bus;
+    factory.populationServiceField = &service;
+    HandleEntityStateMachine(&task, SessionCall::EntityStateMachineEuz10, callback, nullptr);
+    CHECK(callbacks == 4 && activeEntityFactorySession == otherSlot && !fields[0]);
+    StateMachine population{{}, &service};
+    HandleEntityStateMachine(&population, SessionCall::EntityStateMachineEvh10, callback, nullptr);
+    CHECK(callbacks == 5 && activeEntityFactorySession == otherSlot && !fields[0]);
+
     // No guessed owner for uninitialized factories or unrelated nested work.
     factoryInitialized[1] = false;
     const auto unready = EnterVisualContext(1, SwitchOrigin::Combat);
