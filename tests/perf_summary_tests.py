@@ -56,18 +56,35 @@ class SummaryTests(unittest.TestCase):
     def test_pose_trace_pairs_only_continuous_tracks(self):
         start = "POSE_EVENT kind=return tick=100 slot=2 track=7 before=1 after=1 same=1 action_ticks=16"
         end = "POSE_EVENT kind=direct tick=154 slot=2 track=7 before=1 after=26 same=0 action_ticks=0"
-        report = "POSE_TRACE recorded=1 dropped=0"
-        row, = summarize([WINDOW, start, report, WINDOW, end, report])
+        report = "POSE_TRACE recorded=1 dropped=0 report=1"
+        newer = WINDOW.replace("elapsed_ms=5000", "elapsed_ms=10000")
+        second = report.replace("report=1", "report=2")
+        row, = summarize([WINDOW, start, report, newer, end, second])
         self.assertEqual(row["single_returns"][0]["multi_after_ticks"], 54)
         for gap in ([report.replace("dropped=0", "dropped=1")], [report, WINDOW],
-                    [report, WINDOW.replace("vis=1", "vis=2")]):
-            row = summarize([WINDOW, start, *gap, WINDOW, end, report])[0]
+                    [report, WINDOW.replace("vis=1", "vis=2")], [report, "PERF_INIT"]):
+            row = summarize([WINDOW, start, *gap, newer, end, second])[0]
             self.assertNotIn("multi_after_ticks", row["single_returns"][0])
-        row, = summarize([WINDOW, start, report, WINDOW, end.replace("track=7", "track=8"), report])
-        self.assertNotIn("multi_after_ticks", row["single_returns"][0])
+        for stamp, event, batch in ((WINDOW, end, second), (newer, end, report),
+                                    (newer, end, second.replace("report=2", "report=3")),
+                                    (newer, end.replace("track=7", "track=8"), second)):
+            row, = summarize([WINDOW, start, report, stamp, event, batch])
+            self.assertNotIn("multi_after_ticks", row["single_returns"][0])
+        for kind in ("uncertain", "snapshot"):
+            interruption = end.replace("direct", kind).replace("tick=154", "tick=111")
+            row, = summarize([WINDOW, start, interruption, end, report.replace("recorded=1", "recorded=3")])
+            self.assertNotIn("multi_after_ticks", row["single_returns"][0])
         row, = summarize([WINDOW, start + " unexpected", report])
         self.assertEqual(row["pose_events"], [])
         self.assertNotIn("pose_events", summarize([WINDOW])[0])
+
+    def test_pose_repair_markers_and_worker_errors(self):
+        marker = "POSE_EVENT kind=population_repair tick=12 slot=1 track=0 before=0 after=0 same=0 action_ticks=0"
+        row, = summarize([WINDOW, marker, marker.replace("population", "combat"),
+                          "POSE_TRACE recorded=2 dropped=0 report=4", "POSE_WORKERS completed=32 failed=1"])
+        self.assertEqual([e["kind"] for e in row["pose_events"]], ["population_repair", "combat_repair"])
+        self.assertEqual(row["pose_workers"]["failed"], 1)
+        self.assertEqual(row["single_returns"], [])
 
     def test_missing_metrics_and_incomplete_windows(self):
         self.assertEqual(summarize(["PERF_INIT", SKINS, "PERF_WIN wins=1"]), [])

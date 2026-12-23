@@ -32,13 +32,16 @@ struct LoopObserver {
         else events[eventCount++] = event;
     }
 
-    enum class Marker : unsigned { Placement, Refresh, Path, Population };
-    std::array<std::array<std::uint64_t, MAX_SESSIONS>, 4> markers{};
+    enum class Marker : unsigned { Placement, Refresh, Path, Population, PopulationRepair, CombatRepair, Count };
+    std::array<std::array<std::uint64_t, MAX_SESSIONS>, static_cast<unsigned>(Marker::Count)> markers{};
 
     void Mark(Marker marker, int slot, std::uint64_t tick) noexcept {
         if (!IsSecondarySession(slot) || !tick) return;
-        constexpr const char* names[] = {"placement", "refresh", "path", "population"};
+        constexpr const char* names[] = {"placement", "refresh", "path", "population",
+                                         "population_repair", "combat_repair"};
+        static_assert(sizeof(names) / sizeof(names[0]) == static_cast<unsigned>(Marker::Count));
         const auto index = static_cast<unsigned>(marker);
+        if (index >= markers.size()) return;
         auto& last = markers[index][slot];
         if (last == tick) return;
         last = tick;
@@ -46,18 +49,18 @@ struct LoopObserver {
     }
 
     struct Track {
-        std::uintptr_t actor{}, clip{};
+        std::uintptr_t actor{}, clip{}, instance{};
         std::uint64_t tick{}, actionStart{}, placement{};
         unsigned number{};
         int slot{}, frame{}, frames{};
         float time{}, started{};
-        bool action{}, watching{}, focused{};
+        bool action{}, watching{}, focused{}, gap{};
     };
     std::array<Track, 512> tracks{};
 
     void Observe(std::uintptr_t actor, int slot, std::uint64_t tick, float now,
                  std::uintptr_t clip, int frame, bool loop, bool pending, bool held,
-                 bool focused, int frameCount) noexcept {
+                 bool focused, int frameCount, std::uintptr_t instance = 0) noexcept {
         auto& poses = focused ? foreground : background;
         if (!IsSecondarySession(slot) || !actor) return;
         // Probe a small bucket so two busy animators hashing to the same slot
@@ -84,6 +87,9 @@ struct LoopObserver {
         t.tick = tick;
         t.time = now;
         if (pending || !clip) {
+            // The skipped sample may hide an action or an intervening loop.
+            // Retain the last baseline for diagnostics only.
+            t.gap = t.clip != 0;
             t.watching = false;
             return;
         }
@@ -93,21 +99,33 @@ struct LoopObserver {
             t.watching = false;
             return;
         }
+        // An animation wrapper can stay alive while its underlying instance
+        // changes. A different length alone cannot prove a clip switch.
+        const bool sameWrapper = t.clip == clip;
+        const bool changedInstance = t.instance && instance && t.instance != instance;
+        const bool same = sameWrapper && !changedInstance;
+        const bool uncertain = t.gap || (same && (t.instance != instance || t.frames != frameCount));
         if (focused) {
             const auto placement = markers[static_cast<unsigned>(Marker::Placement)][slot];
             const bool snapshot = placement && placement != t.placement && tick >= placement && tick - placement <= 2;
             t.placement = placement;
-            const char* kind = t.action ? "return" : !t.clip ? "initial" :
-                clip != t.clip ? "direct" : snapshot ? "snapshot" : nullptr;
+            const char* kind = uncertain ? "uncertain" : t.action ? "return" : !t.clip ? "initial" :
+                !same ? "direct" : snapshot ? "snapshot" : nullptr;
             if (kind) {
                 Record({kind, tick, t.action ? tick - t.actionStart : 0, t.number,
-                        slot, t.frames, frameCount, t.clip == clip});
+                        slot, t.frames, frameCount, same && t.instance == instance});
             }
         }
         t.frames = frameCount;
+        t.instance = instance;
+        if (uncertain) {
+            t.gap = t.action = t.watching = false;
+            t.clip = clip;
+            return;
+        }
         // Count direct loop changes separately. A first sighting (including
         // after a focus switch) has no known prior pose to compare against.
-        if (t.action || (t.clip && clip != t.clip)) {
+        if (t.action || (t.clip && !same)) {
             if (t.action) ++poses.returns;
             else ++poses.direct;
             if (frameCount == 1) ++poses.single;
@@ -115,13 +133,13 @@ struct LoopObserver {
             else ++poses.unknown;
         }
         if (t.action) {
-            if (clip == t.clip) ++counts.same;
+            if (same) ++counts.same;
             else ++counts.changed;
             t.action = false;
             t.watching = true;
             t.started = now;
             t.frame = frame;
-        } else if (clip != t.clip) {
+        } else if (!same) {
             t.watching = false;
         }
         t.clip = clip;

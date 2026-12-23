@@ -16,12 +16,13 @@ WINDOW = re.compile(
     r"CPU\(proc=(-?\d+\.\d+)% cores=\S+\) elapsed_ms=(\d+) "
 )
 POSE_EVENT = re.compile(
-    r"kind=(initial|snapshot|direct|return|placement|refresh|path|population) "
+    r"kind=(initial|snapshot|direct|return|placement|refresh|path|population|uncertain|population_repair|combat_repair) "
     r"tick=(\d+) slot=(\d+) track=(\d+) before=(\d+) after=(\d+) same=([01]) action_ticks=(\d+)"
     r"(?: utc=\S+)?"
 )
 POSE_FIELDS = "direct returns single multi unknown still_multi clamps holds".split()
 FIELDS = {
+    "POSE_WORKERS": ["completed", "failed"],
     "POSE_TRACE": ["recorded", "dropped"],
     "POSE_FG": POSE_FIELDS,
     "POSE_BG": POSE_FIELDS,
@@ -38,7 +39,10 @@ def summarize(lines: Iterable[str]) -> list[dict]:
     window_index = 0
     for line in lines:
         line = line.strip()
-        if line.startswith("PERF_WIN "):
+        if line.startswith(("PERF_INIT", "diagnostic_session ")):
+            window_index += 1
+            sample = None
+        elif line.startswith("PERF_WIN "):
             window_index += 1
             sample = None
             match = WINDOW.match(line)
@@ -58,6 +62,8 @@ def summarize(lines: Iterable[str]) -> list[dict]:
             elif label in FIELDS:
                 counts = dict(re.findall(r"\b([a-z_]+)=(\d+)\b", values))
                 if all(key in counts for key in FIELDS[label]):
+                    if label == "POSE_TRACE" and "report" in counts:
+                        sample["report"] = int(counts["report"])
                     sample[label] = {key: int(counts[key]) for key in FIELDS[label]}
 
     result = []
@@ -93,11 +99,16 @@ def summarize(lines: Iterable[str]) -> list[dict]:
             events = []
             single_returns = []
             pending = {}
-            last_index = 0
+            last_index = last_elapsed = 0
+            last_report = None
             for row in rows:
-                if row["index"] != last_index + 1:
+                report = row.get("report")
+                # Legacy batches have no sequence number. They can prove
+                # transitions within one batch only.
+                if (row["index"] != last_index + 1 or row["elapsed"] <= last_elapsed
+                        or last_report is None or report != last_report + 1):
                     pending.clear()
-                last_index = row["index"]
+                last_index, last_elapsed, last_report = row["index"], row["elapsed"], report
                 trace = row.get("POSE_TRACE")
                 batch = row.get("events", [])
                 if not trace or len(batch) != trace["recorded"]:
@@ -105,12 +116,15 @@ def summarize(lines: Iterable[str]) -> list[dict]:
                     continue
                 for event in batch:
                     events.append(dict(event, end_ms=row["elapsed"]))
-                    if not event["track"] or event["kind"] == "snapshot":
+                    if not event["track"]:
                         continue
                     key = event["slot"], event["track"]
+                    if (event["kind"] == "snapshot" and event["same"]
+                            and event["before"] == event["after"] == 1):
+                        continue
                     previous = pending.pop(key, None)
                     if (previous and event["kind"] == "direct" and event["before"] == 1
-                            and event["after"] > 1 and event["tick"] > previous["tick"]):
+                            and not event["same"] and event["after"] > 1 and event["tick"] > previous["tick"]):
                         previous["multi_after_ticks"] = event["tick"] - previous["tick"]
                     if event["kind"] == "return" and event["after"] == 1:
                         pending[key] = dict(events[-1])

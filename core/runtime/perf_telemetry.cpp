@@ -102,6 +102,10 @@ struct PerfState {
 PerfState perf{};
 std::atomic_flag frameThreadClaimed = ATOMIC_FLAG_INIT;
 thread_local bool frameThread = false;
+#ifdef SHARED_PROFILE_BUILD
+std::atomic<unsigned> bufferCompleted{}, bufferFailed{};
+std::uint64_t poseReport{};
+#endif
 
 const char* PerfPhaseName(std::size_t phase) noexcept {
     if (phase == FrameWaitGap::FrameBoundary) return "frame";
@@ -451,7 +455,12 @@ void EmitWindowReport(std::uint64_t nowTick, int targetFrameRate, int vsync) {
         sample.Append(lineBuf);
     }
     _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
-        "  POSE_TRACE recorded=%u dropped=%u", playback.eventCount, playback.dropped);
+        "  POSE_TRACE recorded=%u dropped=%u report=%llu", playback.eventCount, playback.dropped, ++poseReport);
+    sample.Append(lineBuf);
+    _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
+        "  POSE_WORKERS completed=%u failed=%u",
+        bufferCompleted.exchange(0, std::memory_order_relaxed),
+        bufferFailed.exchange(0, std::memory_order_relaxed));
     sample.Append(lineBuf);
     playback.eventCount = playback.dropped = 0;
 #endif
@@ -711,6 +720,13 @@ void RecordSlowPerfOperation(const char* phase, int session, const char* detail,
         sinceBootMs, (detail && detail[0]) ? detail : "?");
     WritePerfLine(lineBuf);
 }
+
+#ifdef SHARED_PROFILE_BUILD
+void CountAnimatorBuffer(bool completed) noexcept {
+    if (IsPerfEnabled())
+        (completed ? bufferCompleted : bufferFailed).fetch_add(1, std::memory_order_relaxed);
+}
+#endif
 
 void CountCombatEvent(CombatEvent event) noexcept {
     if (!frameThread || !perf.active.load(std::memory_order_relaxed)) return;

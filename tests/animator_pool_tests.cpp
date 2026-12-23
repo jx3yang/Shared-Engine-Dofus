@@ -47,7 +47,7 @@ int main() {
         };
         step(1, 1, true);
         step(2, 2, false);
-        step(3, 0, true);
+        step(3, 2, false);
         step(4, 1, true);
         step(5, 1, true, 1);
         step(6, 1, true, 2);
@@ -79,6 +79,53 @@ int main() {
         CHECK(observer.background.unknown == 1 && observer.background.direct == 1);
     }
     using namespace shared_engine;
+
+    {
+        LoopObserver trace{};
+        auto step = [&](unsigned tick, int clip, int instance, bool loop, int frames, bool pending = false) {
+            trace.Observe(16, 1, tick, tick * 0.05f, clip, 0, loop, pending, false, true, frames, instance);
+        };
+        auto last = [&]() -> const LoopObserver::Event& {
+            CHECK(trace.eventCount > 0);
+            return trace.events[trace.eventCount - 1];
+        };
+        step(1, 11, 101, true, 1);
+        step(2, 15, 0, false, 0);
+        step(3, 0, 0, false, 0);
+        step(4, 11, 101, true, 1);
+        CHECK(std::string_view(last().kind) == "uncertain" && last().actionTicks == 2);
+        CHECK(trace.foreground.returns == 0 && trace.counts.same == 0);
+
+        // A genuine one-frame return followed by a hidden action must never
+        // look like a direct recovery, even when the wrapper stays the same.
+        step(5, 15, 0, false, 0);
+        step(6, 11, 101, true, 1);
+        CHECK(std::string_view(last().kind) == "return" && last().same);
+        step(7, 15, 0, false, 0, true);
+        step(8, 11, 102, true, 30);
+        CHECK(std::string_view(last().kind) == "uncertain" && !last().same);
+        CHECK(trace.foreground.direct == 0 && trace.foreground.returns == 1);
+        step(9, 11, 102, true, 30, true);
+        step(10, 11, 102, true, 30);
+        CHECK(last().tick == 10 && std::string_view(last().kind) == "uncertain");
+
+        step(11, 11, 103, true, 30);
+        CHECK(std::string_view(last().kind) == "direct" && !last().same);
+        step(12, 15, 0, false, 0);
+        step(13, 11, 104, true, 1);
+        CHECK(std::string_view(last().kind) == "return" && !last().same);
+        CHECK(trace.counts.changed == 1 && trace.counts.same == 1);
+        step(14, 11, 104, true, 30);
+        CHECK(std::string_view(last().kind) == "uncertain" && last().before == 1 && last().after == 30);
+        step(15, 11, 0, true, 0);
+        step(16, 11, 105, true, 30);
+        CHECK(last().tick == 16 && std::string_view(last().kind) == "uncertain");
+        CHECK(trace.foreground.direct == 1 && trace.foreground.returns == 2);
+        trace.Mark(LoopObserver::Marker::PopulationRepair, 1, 16);
+        CHECK(std::string_view(last().kind) == "population_repair");
+        trace.Mark(LoopObserver::Marker::CombatRepair, 1, 16);
+        CHECK(std::string_view(last().kind) == "combat_repair");
+    }
 
     {
         LoopObserver trace{};

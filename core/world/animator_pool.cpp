@@ -119,6 +119,9 @@ Animator2DPacingApi apiPacingAnimator{};
 bool animatorPoolApiReady = false;
 bool animatorPacingApiReady = false;
 bool loggedPacing = false;
+#ifdef SHARED_PROFILE_BUILD
+bool observeOnly = false;
+#endif
 void* lastAnimatorCts = nullptr;
 std::uint64_t lastStartCheckMs = 0;
 unsigned elasticWorkerCount = 0;
@@ -239,7 +242,13 @@ void ExecuteBufferSafe(const BufferRequestIl2Cpp& req) {
     if (!req.target) return;
     __try {
         apiPoolAnimator.computeBuffer(req.target, req.id, req.animation, nullptr);
+#ifdef SHARED_PROFILE_BUILD
+        CountAnimatorBuffer(true);
+#endif
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+#ifdef SHARED_PROFILE_BUILD
+        CountAnimatorBuffer(false);
+#endif
     }
 }
 
@@ -413,10 +422,15 @@ bool BindAnimator2DPacing(HMODULE gameModule, void* managerClass, void* animator
     animatorPacingApiReady = false;
     loggedPacing = false;
 
+#ifdef SHARED_PROFILE_BUILD
+    // Keep the same measurements for a control run with pacing writes disabled.
+    observeOnly = IsAnimatorPacingDisabledByEnv();
+#else
     if (IsAnimatorPacingDisabledByEnv()) {
         Log("animator2d_pacing=disabled");
         return false;
     }
+#endif
 
     if (!Resolve(gameModule, "il2cpp_field_get_name", apiPacingAnimator.fieldGetName)
         || !Resolve(gameModule, "il2cpp_class_is_subclass_of", apiPacingAnimator.classIsSubclassOf)) {
@@ -764,6 +778,9 @@ void PaceAnimators2D(std::uint32_t renderedSessionsMask,
         return;
     }
 
+#ifdef SHARED_PROFILE_BUILD
+    if (observeOnly && !IsPerfEnabled()) return;
+#endif
     void* listPtr = nullptr;
     apiPoolAnimator.fieldStaticGetValue(apiPacingAnimator.animatorsListField, &listPtr);
     if (!listPtr) return;
@@ -782,7 +799,11 @@ void PaceAnimators2D(std::uint32_t renderedSessionsMask,
 
     if (!loggedPacing) {
         loggedPacing = true;
+#ifdef SHARED_PROFILE_BUILD
+        Log(observeOnly ? "animator2d_pacing=observe_only" : "animator2d_pacing=active");
+#else
         Log("animator2d_pacing=active");
+#endif
     }
 
     auto* const elements = reinterpret_cast<void* const*>(
@@ -826,11 +847,13 @@ void PaceAnimators2D(std::uint32_t renderedSessionsMask,
                         playback.Observe(reinterpret_cast<std::uintptr_t>(anim), slot, renderedFrameCount, now,
                             reinterpret_cast<std::uintptr_t>(clip),
                             ReadFieldRaw<std::int32_t>(anim, apiPacingAnimator.offAnimCurrentFrame),
-                            looping, pending, suspended || paused || freezeAtZero, focused, frames);
+                            looping, pending, suspended || paused || freezeAtZero, focused, frames,
+                            reinterpret_cast<std::uintptr_t>(instance));
                     }
                 }
             }
         }
+        if (observeOnly) continue;
 #endif
         if (!initialized || !active || suspended || paused || !looping || freezeAtZero || forceRefresh) {
             continue;

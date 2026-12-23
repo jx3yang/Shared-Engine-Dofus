@@ -69,6 +69,9 @@ inline std::uint64_t PerfClock() {
 void InitializePerf();
 void ShutdownPerf();
 bool IsPerfEnabled() noexcept;
+#ifdef SHARED_PROFILE_BUILD
+void CountAnimatorBuffer(bool completed) noexcept;
+#endif
 void BeginPerfFrame(char focusLetter, int windowCount, int visibleCount, int targetFrameRate, int vsync);
 void AddPerfSection(PerfSection section, std::uint64_t frameStartTicks);
 void RecordSlowPerfOperation(const char* phase, int session, const char* detail,

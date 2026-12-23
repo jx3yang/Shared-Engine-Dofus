@@ -83,6 +83,13 @@ PreviousVisualContext EnterVisualContext(int requested, SwitchOrigin origin) {
             SwitchEntityFactory(requested);
             prevVal.switchedFactory = true;
             CountCombatEvent(CombatEvent::FactoryRepair);
+#ifdef SHARED_PROFILE_BUILD
+            if (IsPerfEnabled()) {
+                const auto marker = origin == SwitchOrigin::EntityPopulation
+                    ? LoopObserver::Marker::PopulationRepair : LoopObserver::Marker::CombatRepair;
+                playback.Mark(marker, requested, renderedFrameCount);
+            }
+#endif
         }
         // The options bridges update chargees directly. Mirror changes in CachedDataService's static flags.
         if (IsSecondarySession(requested)) SyncOptionMirrors(requested);
@@ -813,7 +820,7 @@ void HandleEntityStateMachine(void* stateMachine, SessionCall call, const void* 
     const std::uint64_t tEnt = entitySlot ? PerfClock() : 0;
     if (GetCurrentThreadId() == mainThread) ++entPopDepth;
 #ifdef SHARED_PROFILE_BUILD
-    if (entitySlot && IsPerfEnabled())
+    if (IsSecondarySession(session) && IsPerfEnabled())
         playback.Mark(LoopObserver::Marker::Population, session, renderedFrameCount);
 #endif
     const auto prevVal = EnterVisualContext(session, SwitchOrigin::EntityPopulation);

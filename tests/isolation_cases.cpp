@@ -1,4 +1,5 @@
 #include "presentation/view_state.h"
+#include "sessions/layer_state.h"
 #include "sessions/options_state.h"
 #include "sessions/session_state.h"
 #include "sessions/ui_state.h"
@@ -308,15 +309,67 @@ void CheckFactoryLifetime() {
     CHECK(callbacks == 3 && activeEntityFactorySession == otherSlot && !fields[0]);
     viewBindings = savedBindings;
 
-    // Population resumes via either the owner or its service. Both must use
-    // the resolved factory even while an outer callback borrows another one.
-    factory.populationBusField = &bus;
-    factory.populationServiceField = &service;
-    HandleEntityStateMachine(&task, SessionCall::EntityStateMachineEuz10, callback, nullptr);
-    CHECK(callbacks == 4 && activeEntityFactorySession == otherSlot && !fields[0]);
-    StateMachine population{{}, &service};
-    HandleEntityStateMachine(&population, SessionCall::EntityStateMachineEvh10, callback, nullptr);
-    CHECK(callbacks == 5 && activeEntityFactorySession == otherSlot && !fields[0]);
+    // Drive the real outer callback. It borrows a peer's factory for movement
+    // while the visual session stays at 1, then resumes a task owned by 1.
+    SwitchEntityFactory(1);
+    factoryInitialized[otherSlot] = true;
+    worlds[otherSlot].created = true;
+    sessionRenders[otherSlot].scene = 42;
+    static int peerEntity{}, peerObject{}, objectField{}, serviceField{}, busField{};
+    factory.entityObjectField = &objectField;
+    factory.populationServiceField = &serviceField;
+    factory.populationBusField = &busField;
+    const auto savedGetField = api.fieldGetValue;
+    api.fieldGetValue = [](void* obj, void* field, void* out) {
+        if (obj == &peerEntity && field == &objectField) *static_cast<void**>(out) = &peerObject;
+        else if (obj == &receiver && field == &serviceField) *static_cast<void**>(out) = &service;
+        else if (obj == &service && field == &busField) *static_cast<void**>(out) = &bus;
+        else CHECK(false);
+    };
+    worldApi.objectScene = [](void* obj, const void*) -> UnityScene {
+        CHECK(obj == &peerObject);
+        return 42;
+    };
+    worldApi.getObjectLayer = [](void* obj, const void*) {
+        CHECK(obj == &peerObject);
+        return SessionLayer(otherSlot);
+    };
+    struct Resume {
+        SessionCall call;
+        size_t index;
+        void* owner;
+    };
+    const auto move = +[](void* obj, int, const void* info) {
+        CHECK(obj == &peerEntity && visualSession == 1 && activeEntityFactorySession == otherSlot);
+        const auto& resume = *static_cast<const Resume*>(info);
+        std::array<void*, 6> machine{};
+        machine[resume.index] = resume.owner;
+        const auto inner = +[](void*, const void*) {
+            CHECK(visualSession == 1 && activeEntityFactorySession == 1);
+            CHECK(bounds[0] == -3 && bounds[1] == 10);
+            ++callbacks;
+        };
+        HandleEntityStateMachine(machine.data(), resume.call, reinterpret_cast<const void*>(inner), nullptr);
+        CHECK(visualSession == 1 && activeEntityFactorySession == otherSlot);
+        CHECK(bounds[0] == INT32_MAX && bounds[1] == INT32_MIN);
+    };
+    const Resume resumes[] = {
+        {SessionCall::EntityStateMachineEuz10, 2, &receiver},
+        {SessionCall::EntityStateMachineEuz20, 4, &receiver},
+        {SessionCall::EntityStateMachineEvh10, 2, &service},
+        {SessionCall::EntityStateMachineEvh20, 4, &service},
+        {SessionCall::EntityStateMachineEvh28, 5, &service},
+    };
+    for (const auto& resume : resumes) {
+        const int before = callbacks;
+        HandleWithEntityFactory(&peerEntity, 0, SessionCall::EntityMove,
+                                reinterpret_cast<const void*>(move), &resume);
+        CHECK(callbacks == before + 1 && visualSession == 1 && activeEntityFactorySession == 1);
+        CHECK(fields[0] == &child && fields[5] == queue && bounds[0] == -3 && bounds[1] == 10);
+    }
+    api.fieldGetValue = savedGetField;
+    worlds[otherSlot].created = false;
+    SwitchEntityFactory(otherSlot);
 
     // No guessed owner for uninitialized factories or unrelated nested work.
     factoryInitialized[1] = false;
