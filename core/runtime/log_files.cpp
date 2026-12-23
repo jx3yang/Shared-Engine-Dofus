@@ -31,21 +31,30 @@ std::wstring ExtendedPath(std::wstring path) {
     return path;
 }
 
+// A wildcard search also returns other log categories and user-created files.
+// Only accept the canonical decimal DWORD and lowercase creation time we emit.
+bool MatchesProcessLog(std::wstring_view name, std::wstring_view prefix) noexcept {
+    if (name.substr(0, prefix.size()) != prefix) return false;
+    name.remove_prefix(prefix.size());
+    const auto separator = name.find(L'-');
+    if (separator == 0 || separator > 10 || name.front() == L'0') return false;
+    const auto pid = name.substr(0, separator);
+    if (pid.find_first_not_of(L"0123456789") != std::wstring_view::npos
+        || (pid.size() == 10 && pid > L"4294967295")) return false;
+    name.remove_prefix(separator + 1);
+    return name.size() == 20 && name.substr(16) == L".log"
+        && name.substr(0, 16).find_first_not_of(L"0123456789abcdef") == std::wstring_view::npos;
+}
+
 void PruneOldProcessLogs(std::wstring_view directory, const wchar_t* filenameFormat, std::wstring_view activePath) noexcept {
     if (!filenameFormat || directory.empty()) return;
     try {
         const std::wstring_view fmt(filenameFormat);
         const auto percentPos = fmt.find(L'%');
         if (percentPos == std::wstring_view::npos || percentPos == 0) return;
-        const auto dotPos = fmt.rfind(L'.');
-        const std::wstring_view prefix = fmt.substr(0, percentPos);
-        const std::wstring_view suffix = (dotPos != std::wstring_view::npos && dotPos > percentPos)
-            ? fmt.substr(dotPos)
-            : std::wstring_view{};
-        std::wstring patternName(prefix);
-        patternName += L'*';
-        patternName += suffix;
-        const std::wstring pattern = LogPathInDirectory(directory, patternName);
+        if (fmt.substr(percentPos) != L"%lu-%016llx.log") return;
+        const auto prefix = fmt.substr(0, percentPos);
+        const auto pattern = LogPathInDirectory(directory, std::wstring(prefix) + L"*.log");
         if (pattern.empty()) return;
 
         const auto activeSep = activePath.find_last_of(L'\\');
@@ -59,9 +68,7 @@ void PruneOldProcessLogs(std::wstring_view directory, const wchar_t* filenameFor
         do {
             if ((data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) continue;
             const std::wstring_view name(data.cFileName);
-            if (name.size() < prefix.size() + suffix.size()) continue;
-            if (_wcsnicmp(data.cFileName, prefix.data(), prefix.size()) != 0) continue;
-            if (!suffix.empty() && _wcsicmp(data.cFileName + name.size() - suffix.size(), suffix.data()) != 0) continue;
+            if (!MatchesProcessLog(name, prefix)) continue;
             if (_wcsicmp(data.cFileName, activeName.c_str()) == 0) continue;
             auto fullPath = LogPathInDirectory(directory, name);
             if (fullPath.empty()) continue;

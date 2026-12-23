@@ -2,6 +2,7 @@
 #include "runtime/log_files.h"
 #include "standalone/diagnostics/session_header.h"
 #include "test_check.h"
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -47,6 +48,49 @@ void CheckDiagnosticHeader(const std::string& log) {
     CHECK(log.size() == timestamp + 26);
     CHECK(log[timestamp + 10] == 'T');
     CHECK(log.compare(timestamp + 23, 3, "Z\r\n") == 0);
+}
+
+void CheckLogRetention(const std::filesystem::path& directory) {
+    namespace fs = std::filesystem;
+    CHECK(fs::create_directory(directory));
+    const auto now = fs::file_time_type::clock::now();
+    auto seed = [&](const fs::path& name, int age) {
+        const auto path = directory / name;
+        CHECK(std::ofstream(path).good());
+        fs::last_write_time(path, now - std::chrono::minutes(age));
+    };
+    const auto protectedNames = {
+        L"shared-engine-crash-1-0123456789abcdef.log", L"shared-engine-notes.log",
+        L"shared-engine-perf-notes.log", L"shared-engine-1.log",
+        L"shared-engine-01-0123456789abcdef.log", L"shared-engine-4294967296-0123456789abcdef.log",
+        L"shared-engine-perf-1-0123456789abcdeg.log", L"shared-engine-1-0123456789abcde.log",
+        L"shared-engine-1-0123456789abcdef.log.cab"
+    };
+    for (auto name : protectedNames) seed(name, 100);
+    auto filename = [](const wchar_t* prefix, int id) {
+        return prefix + std::to_wstring(id) + L"-0123456789abcdef.log";
+    };
+    constexpr auto journal = L"shared-engine-";
+    constexpr auto perf = L"shared-engine-perf-";
+    for (int id = 1; id <= 10; ++id) {
+        seed(filename(journal, id), id);
+        seed(filename(perf, id), id + 10);
+    }
+    auto open = [&](const wchar_t* format) {
+        CheckLogLocation(shared_engine::OpenProcessLogInDirectory(directory.native(), format),
+                         shared_engine::FormatProcessLogPath(directory.native(), format), false);
+    };
+    open(L"shared-engine-%lu-%016llx.log");
+    CHECK(!fs::exists(directory / filename(journal, 10)));
+    CHECK(fs::exists(directory / filename(perf, 10)));
+    open(L"shared-engine-perf-%lu-%016llx.log");
+    CHECK(!fs::exists(directory / filename(perf, 10)));
+    for (int id = 1; id <= 9; ++id) {
+        CHECK(fs::exists(directory / filename(journal, id)));
+        CHECK(fs::exists(directory / filename(perf, id)));
+    }
+    for (auto name : protectedNames) CHECK(fs::exists(directory / name));
+    fs::remove_all(directory);
 }
 
 } // namespace
@@ -104,6 +148,7 @@ int main() {
         CHECK(ReadLog(legacy) == expected);
     }
 
+    CheckLogRetention(directory / L"retention");
     CHECK(std::filesystem::remove(legacy));
     CHECK(std::filesystem::remove(journal));
     CHECK(std::filesystem::remove(performance));
