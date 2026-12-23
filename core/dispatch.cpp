@@ -1394,7 +1394,7 @@ void Tick(void* compositor) {
                 }
                 __try {
                     MaintainAnimator2DPool();
-                    PaceAnimators2D(animatedSessionsMask);
+                    PaceAnimators2D(animatedSessionsMask, visibleSessionsMask, viewFrame.focusedSession);
                     FlushDeferredSkins(visibleSessionsMask, viewFrame.focusedSession);
                 } __except (EXCEPTION_EXECUTE_HANDLER) {
                 }

@@ -76,6 +76,7 @@ std::array<std::uint32_t, MAX_SESSIONS> skinGenerations{};
 std::array<unsigned, MAX_SESSIONS> bgWaitFrames{};
 int skinRotationCursor = FIRST_SECONDARY_SESSION;
 SkinCoalesceState coalesceState{};
+bool skinAddInProgress = false;
 bool loggedDeferral = false;
 bool loggedCoalescing = false;
 std::uint64_t clockFrequency = 0;
@@ -326,7 +327,10 @@ void CallBhyvWithoutCivi(void* animator, void* skinAsset, FnAnimator2DAddSkin fn
     __try {
         fn(animator, skinAsset, methodInfo);
     } __finally {
-        WriteFieldRaw<void*>(animator, apiSkins.offRenderer, savedRenderer);
+        // A callback may have installed a replacement renderer.
+        if (!ReadFieldRaw<void*>(animator, apiSkins.offRenderer)) {
+            WriteFieldRaw<void*>(animator, apiSkins.offRenderer, savedRenderer);
+        }
     }
 }
 
@@ -482,7 +486,8 @@ void HandleApplySkinListStateMachine(void* stateMachine, const void* original, c
 void HandleAddAnimator2DSkin(void* animator, void* skinAsset, const void* original, const void* methodInfo) {
     const auto fn = reinterpret_cast<FnAnimator2DAddSkin>(original);
     if (!fn) return;
-    if (GetCurrentThreadId() != mainThread || !apiSkins.coalesceReady || coalesceState.depth == 0 || !animator) {
+    if (GetCurrentThreadId() != mainThread || !apiSkins.coalesceReady || coalesceState.depth == 0
+        || skinAddInProgress || !animator) {
         fn(animator, skinAsset, methodInfo);
         return;
     }
@@ -493,11 +498,24 @@ void HandleAddAnimator2DSkin(void* animator, void* skinAsset, const void* origin
         fn(animator, skinAsset, methodInfo);
         return;
     }
-    if (void* previous = coalesceState.RecordSuppressed(animator)) {
-        FlushCoalescedSetCustomisation(previous);
+    // Either managed call can synchronously start another skin list. Nested
+    // additions must not flush this animator before its renderer is restored.
+    skinAddInProgress = true;
+    __try {
+        if (void* previous = coalesceState.RecordSuppressed(animator)) {
+            FlushCoalescedSetCustomisation(previous);
+            if (ReadFieldRaw<void*>(animator, apiSkins.offRenderer) != renderer
+                || ReadFieldRaw<std::int32_t>(animator, apiSkins.offRenderingMethod) != renderingMethod) {
+                coalesceState.pendingAnimator = nullptr;
+                fn(animator, skinAsset, methodInfo);
+                return;
+            }
+        }
+        CountSkinActivity(skinActivity.suppressed);
+        CallBhyvWithoutCivi(animator, skinAsset, fn, methodInfo, renderer);
+    } __finally {
+        skinAddInProgress = false;
     }
-    CountSkinActivity(skinActivity.suppressed);
-    CallBhyvWithoutCivi(animator, skinAsset, fn, methodInfo, renderer);
 }
 
 void FlushDeferredSkins(std::uint32_t visibleSessionsMask, int foregroundSession) {

@@ -285,6 +285,77 @@ void CheckSkinDeferral() {
     actor.renderer = nullptr;
     FlushCoalescedSetCustomisation(&actor);
     CHECK(TakeSkinActivity().failed == 1);
+
+    // A nested ApplySkinList can run during either AddSkin(A) or the
+    // SetCustomisation(A) that precedes AddSkin(B). Both must leave C's
+    // native rebuild intact and defer each outer rebuild until after its add.
+    static int firstRenderer{}, secondRenderer{}, nestedRenderer{}, replacement{};
+    static FakeAnimator firstActor{&firstRenderer, nullptr, RENDERING_METHOD_CUSTOMISABLE, false};
+    static FakeAnimator secondActor{&secondRenderer, nullptr, RENDERING_METHOD_CUSTOMISABLE, false};
+    static FakeAnimator nestedActor{&nestedRenderer, nullptr, RENDERING_METHOD_CUSTOMISABLE, false};
+    static int nestedCalls{}, outerAdds{}, outerRebuilds{}, nativeAdds{};
+    static bool replaceDuringFlush{};
+    api.objectGetClass = [](void*) -> void* { return &renderer; };
+    struct NestedList {
+        static void Add(void* obj, void*, const void*) {
+            auto* target = static_cast<FakeAnimator*>(obj);
+            if (target == &nestedActor) {
+                CHECK(target->renderer == &nestedRenderer);
+                ++nestedCalls;
+                return;
+            }
+            if (target == &secondActor && replaceDuringFlush) {
+                CHECK(target->renderer == &replacement);
+                ++nativeAdds;
+                return;
+            }
+            CHECK(target->renderer == nullptr);
+            ++outerAdds;
+            if (target == &firstActor) Run(&nestedActor);
+        }
+        static void MoveNext(void* obj, const void*) {
+            HandleAddAnimator2DSkin(obj, nullptr, reinterpret_cast<const void*>(&Add), nullptr);
+            if (obj == &firstActor) {
+                HandleAddAnimator2DSkin(&secondActor, nullptr, reinterpret_cast<const void*>(&Add), nullptr);
+            }
+        }
+        static void Run(void* obj) {
+            HandleApplySkinListStateMachine(obj, reinterpret_cast<const void*>(&MoveNext), nullptr);
+        }
+    };
+    apiSkins.fnSetCustomisation = [](void* target, void*, void*, void*, void*, const void*) {
+        CHECK(++outerRebuilds == outerAdds);
+        CHECK(target == (outerRebuilds == 1 ? &firstRenderer : &secondRenderer));
+        if (target == &firstRenderer) {
+            NestedList::Run(&nestedActor);
+            if (replaceDuringFlush) secondActor.renderer = &replacement;
+        }
+    };
+    for (bool replace : {false, true}) {
+        replaceDuringFlush = replace;
+        nestedCalls = outerAdds = outerRebuilds = nativeAdds = 0;
+        NestedList::Run(&firstActor);
+        CHECK(nestedCalls == 2 && outerRebuilds == (replace ? 1 : 2));
+        CHECK(nativeAdds + outerAdds == 2);
+        CHECK(firstActor.renderer == &firstRenderer);
+        CHECK(secondActor.renderer == (replace ? &replacement : &secondRenderer));
+        CHECK(!coalesceState.depth && !coalesceState.pendingAnimator && !skinAddInProgress);
+        const auto stats = TakeSkinActivity();
+        CHECK(stats.failed == 0 && stats.rebuilt == stats.suppressed);
+    }
+    const auto swapRenderer = +[](void* obj, void*, const void*) {
+        auto* target = static_cast<FakeAnimator*>(obj);
+        CHECK(!target->renderer);
+        target->renderer = &replacement;
+    };
+    apiSkins.fnSetCustomisation = [](void* target, void*, void*, void*, void*, const void*) {
+        CHECK(target == &replacement);
+    };
+    coalesceState.Enter();
+    HandleAddAnimator2DSkin(&firstActor, nullptr, reinterpret_cast<const void*>(swapRenderer), nullptr);
+    CHECK(firstActor.renderer == &replacement);
+    FlushCoalescedSetCustomisation(coalesceState.Exit());
+    CHECK(TakeSkinActivity().rebuilt == 1);
     EnableSkinActivity(false);
     FlushCoalescedSetCustomisation(&actor);
     CHECK(TakeSkinActivity().failed == 0);

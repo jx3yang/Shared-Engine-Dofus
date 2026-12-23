@@ -433,6 +433,15 @@ void EmitWindowReport(std::uint64_t nowTick, int targetFrameRate, int vsync) {
         "  PLAYBACK same=%u changed=%u moving=%u unchanged=%u held=%u",
         loops.same, loops.changed, loops.moving, loops.unchanged, loops.held);
     sample.Append(lineBuf);
+    auto emitPoses = [&](const char* label, LoopObserver::PoseCounts& p) {
+        _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
+            "  %s direct=%u returns=%u single=%u multi=%u unknown=%u still_multi=%u clamps=%u holds=%u",
+            label, p.direct, p.returns, p.single, p.multi, p.unknown, p.stillMulti, p.clamps, p.holds);
+        sample.Append(lineBuf);
+        p = {};
+    };
+    emitPoses("POSE_FG", playback.foreground);
+    emitPoses("POSE_BG", playback.background);
 #endif
     const auto skins = TakeSkinActivity();
     _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,

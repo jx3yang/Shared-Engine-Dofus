@@ -15,7 +15,10 @@ WINDOW = re.compile(
     r"pics\(>28ms=\d+ >50ms=(\d+)\).*?RAM_MB\(ws=\S+ priv=(-?\d+)\).*?"
     r"CPU\(proc=(-?\d+\.\d+)% cores=\S+\) elapsed_ms=(\d+) "
 )
+POSE_FIELDS = "direct returns single multi unknown still_multi clamps holds".split()
 FIELDS = {
+    "POSE_FG": POSE_FIELDS,
+    "POSE_BG": POSE_FIELDS,
     "PLAYBACK": "same changed moving unchanged held".split(),
     "SKINS": "immediate queued deduplicated superseded applied skipped suppressed rebuilt failed".split(),
     "COMBAT": "placement unresolved_placement spell_effects factory_repairs host_from_view".split(),
@@ -64,16 +67,12 @@ def summarize(lines: Iterable[str]) -> list[dict]:
         item["skin_failure_windows_end_ms"] = [
             row["elapsed"] for row in rows if row.get("SKINS", {}).get("failed")
         ]
-        if "combat" in item:
-            item["combat_activity"] = [
-                {"end_ms": row["elapsed"], **row["COMBAT"]}
-                for row in rows if any(row.get("COMBAT", {}).values())
-            ]
-        if "playback" in item:
-            item["playback_activity"] = [
-                {"end_ms": row["elapsed"], **row["PLAYBACK"]}
-                for row in rows if any(row.get("PLAYBACK", {}).values())
-            ]
+        for label in ("COMBAT", "PLAYBACK", "POSE_FG", "POSE_BG"):
+            if label.lower() in item:
+                item[f"{label.lower()}_activity"] = [
+                    {"end_ms": row["elapsed"], **row[label]}
+                    for row in rows if any(row.get(label, {}).values())
+                ]
         result.append(item)
     return result
 

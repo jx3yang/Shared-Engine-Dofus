@@ -734,7 +734,11 @@ void HandleServiceBusStateMachine(void* stateMachine, SessionCall call, const vo
             }
         }
     }
-    const auto prevVal = EnterVisualContext(session);
+    // An entity refresh can resume inside an entity callback that temporarily
+    // borrowed a different factory without changing the visual session.
+    const auto origin = call == SessionCall::EntityStateUpdateStateMachine
+        ? SwitchOrigin::Combat : SwitchOrigin::Other;
+    const auto prevVal = EnterVisualContext(session, origin);
     __try {
         reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
     } __finally {

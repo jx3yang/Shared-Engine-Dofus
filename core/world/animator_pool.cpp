@@ -758,7 +758,8 @@ bool BindAnimator2DPoolApi(void* rawGame) {
     return false;
 }
 
-void PaceAnimators2D(std::uint32_t renderedSessionsMask) {
+void PaceAnimators2D(std::uint32_t renderedSessionsMask,
+                     [[maybe_unused]] std::uint32_t visibleMask, [[maybe_unused]] int focusedSlot) {
     if (!animatorPoolApiReady || !animatorPacingApiReady || !apiPacingAnimator.animatorsListField) {
         return;
     }
@@ -804,18 +805,28 @@ void PaceAnimators2D(std::uint32_t renderedSessionsMask) {
         const bool freezeAtZero = ReadFieldRaw<std::uint8_t>(anim, apiPacingAnimator.offAnimFreezeAtZero) != 0;
         const bool forceRefresh = ReadFieldRaw<std::uint8_t>(anim, apiPacingAnimator.offAnimForceRefresh) != 0;
 #ifdef SHARED_PROFILE_BUILD
+        LoopObserver::PoseCounts* observed = nullptr;
         if (observe && initialized && active) {
             void* renderer = ReadFieldRaw<void*>(anim, apiPacingAnimator.offAnimRenderer);
             if (renderer && api.objectGetClass(renderer) == customClass && UnityNativePointer(anim)) {
                 void* go = worldApi.componentGameObject(anim, nullptr);
                 if (go && UnityNativePointer(go)) {
                     const int slot = SessionFromLayer(worldApi.getObjectLayer(go, nullptr));
-                    if (IsSecondarySession(slot) && (renderedSessionsMask & (1u << slot))) {
+                    // Sample visible background actors between scheduled renders
+                    // too, so intentional frame skips do not erase the transition.
+                    if (IsSecondarySession(slot) && (visibleMask & (1u << slot))) {
+                        const bool focused = slot == focusedSlot;
+                        observed = focused ? &playback.foreground : &playback.background;
+                        const bool pending = forceRefresh || ReadFieldRaw<void*>(anim, apiPacingAnimator.offAnimPending);
+                        void* clip = ReadFieldRaw<void*>(anim, apiPacingAnimator.offAnimCurrent);
+                        void* instance = clip && looping && !pending
+                            ? ReadFieldRaw<void*>(clip, apiPacingAnimator.offAnimInstance) : nullptr;
+                        const int frames = instance
+                            ? ReadFieldRaw<std::uint16_t>(instance, apiPacingAnimator.offInstanceFrameCount) : 0;
                         playback.Observe(reinterpret_cast<std::uintptr_t>(anim), slot, renderedFrameCount, now,
-                            ReadFieldRaw<std::uintptr_t>(anim, apiPacingAnimator.offAnimCurrent),
+                            reinterpret_cast<std::uintptr_t>(clip),
                             ReadFieldRaw<std::int32_t>(anim, apiPacingAnimator.offAnimCurrentFrame),
-                            looping, forceRefresh || ReadFieldRaw<void*>(anim, apiPacingAnimator.offAnimPending),
-                            suspended || paused || freezeAtZero);
+                            looping, pending, suspended || paused || freezeAtZero, focused, frames);
                     }
                 }
             }
@@ -893,6 +904,12 @@ void PaceAnimators2D(std::uint32_t renderedSessionsMask) {
         const auto decision = ComputeAnimator2DPacing(input);
         if (decision.action != Animator2DPacingAction::None) {
             WriteFieldRaw<float>(anim, apiPacingAnimator.offAnimLastFrameTime, decision.adjustedLastFrameTime);
+#ifdef SHARED_PROFILE_BUILD
+            if (observed) {
+                if (decision.action == Animator2DPacingAction::HoldUnrendered) ++observed->holds;
+                else ++observed->clamps;
+            }
+#endif
         }
     }
 }

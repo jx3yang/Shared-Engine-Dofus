@@ -44,6 +44,15 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(row["playback_activity"][0]["end_ms"], 5000)
         self.assertNotIn("playback", summarize([WINDOW])[0])
 
+    def test_foreground_and_background_poses(self):
+        fg = "POSE_FG direct=1 returns=2 single=1 multi=2 unknown=0 still_multi=1 clamps=2 holds=0"
+        bg = "POSE_BG direct=0 returns=1 single=1 multi=0 unknown=0 still_multi=0 clamps=0 holds=18"
+        row, = summarize([WINDOW, fg, bg, WINDOW, "POSE_FG direct=3"])
+        self.assertEqual(row["pose_fg"]["still_multi"], 1)
+        self.assertEqual(row["pose_fg"]["direct"], 1)
+        self.assertEqual(row["pose_bg_activity"][0]["holds"], 18)
+        self.assertNotIn("pose_fg", summarize([WINDOW])[0])
+
     def test_missing_metrics_and_incomplete_windows(self):
         self.assertEqual(summarize(["PERF_INIT", SKINS, "PERF_WIN wins=1"]), [])
         row, = summarize([WINDOW.replace("priv=250", "priv=-1").replace("9.0%", "-1.0%"),

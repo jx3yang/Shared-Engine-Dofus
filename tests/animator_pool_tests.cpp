@@ -42,7 +42,7 @@ int main() {
     {
         shared_engine::LoopObserver observer{};
         auto step = [&](int tick, int clip, bool loop, int frame = 0, bool held = false, int slot = 1) {
-            observer.Observe(16, slot, tick, tick * 0.125f, clip, frame, loop, !clip, held);
+            observer.Observe(16, slot, tick, tick * 0.125f, clip, frame, loop, !clip, held, true, 20);
         };
         step(1, 1, true);
         step(2, 2, false);
@@ -62,6 +62,20 @@ int main() {
         step(23, 2, false);
         step(24, 3, true, 0, false, 2);
         CHECK(observer.counts.same == 2 && observer.counts.changed == 1);
+        CHECK(observer.foreground.returns == 3 && observer.foreground.multi == 3);
+        CHECK(observer.foreground.stillMulti == 1 && !observer.foreground.direct);
+        auto pose = [&](int tick, int clip, bool loop, int frames, bool focused) {
+            observer.Observe(16, 2, tick, tick * 0.125f, clip, 0, loop, false, false, focused, frames);
+        };
+        pose(25, 4, true, 1, true);
+        CHECK(observer.foreground.direct == 1 && observer.foreground.single == 1);
+        pose(26, 5, true, 20, false); // focus change starts a fresh observation
+        pose(27, 2, false, 0, false);
+        for (int i = 28; i <= 32; ++i) pose(i, 4, true, 1, false);
+        CHECK(observer.background.returns == 1 && observer.background.single == 1);
+        CHECK(!observer.background.stillMulti && !observer.background.direct);
+        pose(33, 5, true, 0, false);
+        CHECK(observer.background.unknown == 1 && observer.background.direct == 1);
     }
     using namespace shared_engine;
 

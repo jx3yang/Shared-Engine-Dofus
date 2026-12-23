@@ -2,6 +2,7 @@
 #include "sessions/options_state.h"
 #include "sessions/session_state.h"
 #include "sessions/ui_state.h"
+#include "sessions/view_bindings.h"
 #include "world/world_state.h"
 #include "world/map_state.h"
 #include "test_check.h"
@@ -296,6 +297,16 @@ void CheckFactoryLifetime() {
     secondaryGphServices[1] = &receiver;
     HandleGphSequencerStateMachine(&task, callback, nullptr);
     CHECK(callbacks == 2 && activeEntityFactorySession == otherSlot && !fields[0]);
+
+    // The entity refresh resolves its owner through the service bus even when
+    // the visual session already matches. Restore the borrowed factory afterward.
+    const auto savedBindings = viewBindings;
+    viewBindings.initialized = true;
+    viewBindings.entityStateBusField = &bus;
+    struct EntityRefresh { void* padding[3]; void* owner; } refresh{{}, &service};
+    HandleServiceBusStateMachine(&refresh, SessionCall::EntityStateUpdateStateMachine, callback, nullptr);
+    CHECK(callbacks == 3 && activeEntityFactorySession == otherSlot && !fields[0]);
+    viewBindings = savedBindings;
 
     // No guessed owner for uninitialized factories or unrelated nested work.
     factoryInitialized[1] = false;
