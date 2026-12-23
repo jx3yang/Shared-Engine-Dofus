@@ -40,6 +40,8 @@ Les compteurs `SKINS` suivent les mises à jour différées et les reconstructio
 
 Le résumé `combat_activity` conserve les intervalles où au moins un compteur `COMBAT` a progressé. `end_ms` indique la fin de l’intervalle depuis le début des mesures. `placement` et `unresolved_placement` dénombrent les reprises du traitement du placement avec ou sans session identifiée. `spell_effects` compte les créations d’effets demandées, même si un seul sort en déclenche plusieurs. Ces mesures ne signalent pas la fin d’un sort ou d’un tour.
 
+Avec `--profile`, `playback_activity` suit les animations personnalisables des vues secondaires rendues. Après une animation non cyclique, `same` et `changed` comparent l’objet de boucle avant et après. `moving` indique un changement de trame observé. Après 500 ms sans changement, `held` indique une suspension, une pause ou un blocage à zéro au dernier relevé, et `unchanged` couvre les autres cas, y compris les poses fixes. Une interruption du suivi peut empêcher le classement. Ces compteurs agrégés par intervalle ne permettent pas d’identifier le lanceur, le sort ou le nom de la pose.
+
 `factory_repairs` compte les corrections de contexte lors d’un appel de combat imbriqué. `host_from_view` indique combien de séquences sont revenues au contexte hôte depuis une vue secondaire faute de correspondance. Les changements de contexte du séquenceur sont désormais inclus dans `cbt`. Il faut en tenir compte pour comparer les anciens journaux.
 
 ## Partager un retour

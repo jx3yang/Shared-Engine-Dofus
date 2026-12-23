@@ -1,3 +1,4 @@
+#include "world/loop_observer.h"
 #include "world/animator_pool.h"
 #include "presentation/frame_presentation.h"
 #include "sessions/layer_state.h"
@@ -38,6 +39,30 @@ void CheckBackgroundLoop(int engineHz, int animationHz) {
 } // namespace
 
 int main() {
+    {
+        shared_engine::LoopObserver observer{};
+        auto step = [&](int tick, int clip, bool loop, int frame = 0, bool held = false, int slot = 1) {
+            observer.Observe(16, slot, tick, tick * 0.125f, clip, frame, loop, !clip, held);
+        };
+        step(1, 1, true);
+        step(2, 2, false);
+        step(3, 0, true);
+        step(4, 1, true);
+        step(5, 1, true, 1);
+        step(6, 1, true, 2);
+        CHECK(observer.counts.same == 1 && observer.counts.moving == 1);
+        step(7, 2, false);
+        for (int i = 8; i <= 13; ++i) step(i, 3, true);
+        CHECK(observer.counts.changed == 1 && observer.counts.unchanged == 1);
+        step(14, 2, false);
+        for (int i = 15; i <= 19; ++i) step(i, 3, true, 0, true);
+        CHECK(observer.counts.held == 1);
+        step(20, 2, false);
+        step(22, 1, true);
+        step(23, 2, false);
+        step(24, 3, true, 0, false, 2);
+        CHECK(observer.counts.same == 2 && observer.counts.changed == 1);
+    }
     using namespace shared_engine;
 
     constexpr unsigned byCoreCount[] = {0, 0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4, 4};

@@ -37,6 +37,13 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual([event["end_ms"] for event in row["combat_activity"]], [5000, 10000])
         self.assertNotIn("combat", summarize([WINDOW])[0])
 
+    def test_playback_windows(self):
+        counts = "  PLAYBACK same=1 changed=2 moving=1 unchanged=0 held=1"
+        row, = summarize([WINDOW, counts, WINDOW, "  PLAYBACK same=9"])
+        self.assertEqual(row["playback"]["same"], 1)
+        self.assertEqual(row["playback_activity"][0]["end_ms"], 5000)
+        self.assertNotIn("playback", summarize([WINDOW])[0])
+
     def test_missing_metrics_and_incomplete_windows(self):
         self.assertEqual(summarize(["PERF_INIT", SKINS, "PERF_WIN wins=1"]), [])
         row, = summarize([WINDOW.replace("priv=250", "priv=-1").replace("9.0%", "-1.0%"),

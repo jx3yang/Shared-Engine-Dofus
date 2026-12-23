@@ -1,4 +1,8 @@
 #include "world/animator_pool.h"
+#ifdef SHARED_PROFILE_BUILD
+#include "runtime/perf_telemetry.h"
+#include "world/loop_observer.h"
+#endif
 #include "runtime/runtime_state.h"
 #include "presentation/view_state.h"
 #include "sessions/layer_state.h"
@@ -784,6 +788,10 @@ void PaceAnimators2D(std::uint32_t renderedSessionsMask) {
         static_cast<const std::uint8_t*>(items) + apiPoolAnimator.arrayHeaderBytes);
     const bool canReadLayer = worldApiReady && worldApi.componentGameObject && worldApi.getObjectLayer;
 
+#ifdef SHARED_PROFILE_BUILD
+    static void* const customClass = FindClass("Ankama.Animations.Rendering", "Animator2DCustomisableRenderer");
+    const bool observe = customClass && canReadLayer && IsPerfEnabled();
+#endif
     for (std::uint32_t i = 0; i < accountSlot; ++i) {
         void* anim = elements[i];
         if (!anim) continue;
@@ -795,6 +803,24 @@ void PaceAnimators2D(std::uint32_t renderedSessionsMask) {
         const bool looping = ReadFieldRaw<std::uint8_t>(anim, apiPacingAnimator.offAnimLoop) != 0;
         const bool freezeAtZero = ReadFieldRaw<std::uint8_t>(anim, apiPacingAnimator.offAnimFreezeAtZero) != 0;
         const bool forceRefresh = ReadFieldRaw<std::uint8_t>(anim, apiPacingAnimator.offAnimForceRefresh) != 0;
+#ifdef SHARED_PROFILE_BUILD
+        if (observe && initialized && active) {
+            void* renderer = ReadFieldRaw<void*>(anim, apiPacingAnimator.offAnimRenderer);
+            if (renderer && api.objectGetClass(renderer) == customClass && UnityNativePointer(anim)) {
+                void* go = worldApi.componentGameObject(anim, nullptr);
+                if (go && UnityNativePointer(go)) {
+                    const int slot = SessionFromLayer(worldApi.getObjectLayer(go, nullptr));
+                    if (IsSecondarySession(slot) && (renderedSessionsMask & (1u << slot))) {
+                        playback.Observe(reinterpret_cast<std::uintptr_t>(anim), slot, renderedFrameCount, now,
+                            ReadFieldRaw<std::uintptr_t>(anim, apiPacingAnimator.offAnimCurrent),
+                            ReadFieldRaw<std::int32_t>(anim, apiPacingAnimator.offAnimCurrentFrame),
+                            looping, forceRefresh || ReadFieldRaw<void*>(anim, apiPacingAnimator.offAnimPending),
+                            suspended || paused || freezeAtZero);
+                    }
+                }
+            }
+        }
+#endif
         if (!initialized || !active || suspended || paused || !looping || freezeAtZero || forceRefresh) {
             continue;
         }

@@ -16,6 +16,7 @@ WINDOW = re.compile(
     r"CPU\(proc=(-?\d+\.\d+)% cores=\S+\) elapsed_ms=(\d+) "
 )
 FIELDS = {
+    "PLAYBACK": "same changed moving unchanged held".split(),
     "SKINS": "immediate queued deduplicated superseded applied skipped suppressed rebuilt failed".split(),
     "COMBAT": "placement unresolved_placement spell_effects factory_repairs host_from_view".split(),
     "SEQUENCER": "matched host_fallback unknown changed_view".split(),
@@ -67,6 +68,11 @@ def summarize(lines: Iterable[str]) -> list[dict]:
             item["combat_activity"] = [
                 {"end_ms": row["elapsed"], **row["COMBAT"]}
                 for row in rows if any(row.get("COMBAT", {}).values())
+            ]
+        if "playback" in item:
+            item["playback_activity"] = [
+                {"end_ms": row["elapsed"], **row["PLAYBACK"]}
+                for row in rows if any(row.get("PLAYBACK", {}).values())
             ]
         result.append(item)
     return result

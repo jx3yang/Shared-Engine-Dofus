@@ -1,3 +1,6 @@
+#ifdef SHARED_PROFILE_BUILD
+#include "world/loop_observer.h"
+#endif
 #include "world/map_state.h"
 #include "world/skin_deferral.h"
 #include "host/host_hooks.h"
@@ -423,6 +426,14 @@ void EmitWindowReport(std::uint64_t nowTick, int targetFrameRate, int vsync) {
     sample.Append(lineBuf);
     perf.routes = {};
 
+#ifdef SHARED_PROFILE_BUILD
+    const auto loops = playback.counts;
+    playback.counts = {};
+    _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
+        "  PLAYBACK same=%u changed=%u moving=%u unchanged=%u held=%u",
+        loops.same, loops.changed, loops.moving, loops.unchanged, loops.held);
+    sample.Append(lineBuf);
+#endif
     const auto skins = TakeSkinActivity();
     _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
         "  SKINS immediate=%u queued=%u deduplicated=%u superseded=%u applied=%u skipped=%u "
